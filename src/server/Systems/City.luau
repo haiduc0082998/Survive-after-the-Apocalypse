@@ -75,7 +75,7 @@ end
 -- =====================================================================
 -- CONTAINERS (loot)
 -- =====================================================================
-type ContainerRec = { kind: string, main: BasePart, baseColor: Color3, prompt: ProximityPrompt, opened: boolean }
+type ContainerRec = { kind: string, main: BasePart, baseColor: Color3, prompt: ProximityPrompt, opened: boolean, single: boolean }
 local containers: { ContainerRec } = {}
 
 local function grant(player: Player, item: string, amount: number): string
@@ -114,6 +114,14 @@ local function openContainer(rec: ContainerRec, player: Player)
 			table.insert(found, grant(player, roll.Item, math.random(roll.Min, roll.Max)))
 		end
 	end
+	if rec.single then
+		-- one-off supply drop: turn off its beacon once looted
+		for _, d in ipairs(rec.main:GetDescendants()) do
+			if d:IsA("BillboardGui") or d:IsA("Smoke") then
+				d:Destroy()
+			end
+		end
+	end
 	if #found == 0 then
 		Net.notify(player, Config.Containers[rec.kind].Name .. ": trống trơn...", false)
 	else
@@ -121,7 +129,7 @@ local function openContainer(rec: ContainerRec, player: Player)
 	end
 end
 
-local function makeContainer(kind: string, cf: CFrame, parent: Instance)
+local function makeContainer(kind: string, cf: CFrame, parent: Instance, single: boolean?): (ContainerRec, Model)
 	local def = Config.Containers[kind]
 	local m = Instance.new("Model")
 	m.Name = def.Name
@@ -150,11 +158,12 @@ local function makeContainer(kind: string, cf: CFrame, parent: Instance)
 	pr.Parent = main
 	m.Parent = parent
 
-	local rec: ContainerRec = { kind = kind, main = main, baseColor = def.Color, prompt = pr, opened = false }
+	local rec: ContainerRec = { kind = kind, main = main, baseColor = def.Color, prompt = pr, opened = false, single = single == true }
 	table.insert(containers, rec)
 	pr.Triggered:Connect(function(player: Player)
 		openContainer(rec, player)
 	end)
+	return rec, m
 end
 
 -- =====================================================================
@@ -169,6 +178,8 @@ local function setVisible(model: Model, visible: boolean)
 			d.Transparency = if visible then (d:GetAttribute("BaseTransparency") or 0) :: number else 1
 			d.CanCollide = visible
 			d.CanQuery = visible
+		elseif d:IsA("Fire") or d:IsA("Smoke") then
+			d.Enabled = visible
 		end
 	end
 end
@@ -179,7 +190,27 @@ local function makeBreakable(kind: string, cf: CFrame, parent: Instance)
 	m.Name = def.Name
 	local s = def.Size
 	if kind == "Car" then
-		part({ Name = "Body", Size = Vector3.new(s.X, s.Y * 0.5, s.Z), CFrame = cf * CFrame.new(0, s.Y * 0.35, 0), Color = def.Color, Material = def.Material }, m)
+		local carColors = { def.Color, Color3.fromRGB(60, 60, 65), Color3.fromRGB(150, 140, 120), Color3.fromRGB(40, 60, 90) }
+		local body = part({
+			Name = "Body",
+			Size = Vector3.new(s.X, s.Y * 0.5, s.Z),
+			CFrame = cf * CFrame.new(0, s.Y * 0.35, 0),
+			Color = carColors[math.random(#carColors)]:Lerp(Color3.fromRGB(50, 40, 35), 0.35),
+			Material = def.Material,
+		}, m)
+		if math.random() < 0.3 then
+			-- still burning
+			local fire = Instance.new("Fire")
+			fire.Size = 6
+			fire.Heat = 9
+			fire.Parent = body
+			local smoke = Instance.new("Smoke")
+			smoke.Color = Color3.fromRGB(40, 40, 40)
+			smoke.Opacity = 0.35
+			smoke.RiseVelocity = 6
+			smoke.Size = 3
+			smoke.Parent = body
+		end
 		part({
 			Name = "Cabin",
 			Size = Vector3.new(s.X * 0.9, s.Y * 0.4, s.Z * 0.5),
@@ -332,6 +363,29 @@ local function makeBuilding(c: Vector3, typeId: string, doorDir: Vector3, parent
 			box(Vector3.new(xa, y0, z0), Vector3.new(xb, y0 + H, z1), wallColor, Enum.Material.Brick, m, "Wall")
 		end
 	end
+	-- boarded-up windows
+	local function window(pos: Vector3, normal: Vector3)
+		local cf = CFrame.lookAt(pos, pos + normal)
+		part({ Name = "Window", Size = Vector3.new(4, 3.4, 0.15), CFrame = cf, Color = Color3.fromRGB(20, 22, 25), Material = Enum.Material.Glass, CanCollide = false, CanQuery = false }, m)
+		for _, a in ipairs({ 0.45, -0.4 }) do
+			part({
+				Name = "Plank",
+				Size = Vector3.new(4.8, 0.5, 0.2),
+				CFrame = cf * CFrame.new(0, 0, -0.12) * CFrame.Angles(0, 0, a + (math.random() - 0.5) * 0.2),
+				Color = Color3.fromRGB(120, 90, 60),
+				Material = Enum.Material.Wood,
+				CanCollide = false,
+				CanQuery = false,
+			}, m)
+		end
+	end
+	for _, k in ipairs({ -1, 1 }) do
+		window(Vector3.new(c.X + k * W / 3, y0 + 5.5, z0 - 0.05), Vector3.new(0, 0, -1))
+		window(Vector3.new(c.X + k * W / 3, y0 + 5.5, z1 + 0.05), Vector3.new(0, 0, 1))
+		window(Vector3.new(x0 - 0.05, y0 + 5.5, c.Z + k * D / 3), Vector3.new(-1, 0, 0))
+		window(Vector3.new(x1 + 0.05, y0 + 5.5, c.Z + k * D / 3), Vector3.new(1, 0, 0))
+	end
+
 	box(Vector3.new(x0 - 0.5, y0 + H, z0 - 0.5), Vector3.new(x1 + 0.5, y0 + H + 1, z1 + 0.5), wallColor:Lerp(Color3.new(), 0.4), Enum.Material.Concrete, m, "Roof")
 	box(Vector3.new(x0 + T, y0, z0 + T), Vector3.new(x1 - T, y0 + 0.2, z1 - T), Color3.fromRGB(110, 100, 90), Enum.Material.WoodPlanks, m, "Floor")
 
@@ -435,6 +489,19 @@ local function makeBuilding(c: Vector3, typeId: string, doorDir: Vector3, parent
 	end
 end
 
+-- A random point on a street, at least minDist from the base
+function City.randomStreetPoint(minDist: number): Vector3
+	for _ = 1, 20 do
+		local line = (math.random(-R - 1, R) + 0.5) * PITCH
+		local along = (math.random() * 2 - 1) * R * PITCH
+		local pos = if math.random() < 0.5 then Vector3.new(line, 1, along) else Vector3.new(along, 1, line)
+		if pos.Magnitude >= minDist then
+			return pos
+		end
+	end
+	return Vector3.new(City.EXTENT, 1, 0)
+end
+
 local function build()
 	local streets = Instance.new("Folder")
 	streets.Name = "Streets"
@@ -498,27 +565,59 @@ local function build()
 			makeBreakable("Car", CFrame.new(pos) * CFrame.Angles(0, yaw, 0), streets)
 		end
 	end
+
+	-- rubble piles in the streets
+	local rubbleColors = { Color3.fromRGB(120, 115, 110), Color3.fromRGB(95, 90, 85), Color3.fromRGB(140, 120, 100) }
+	for _ = 1, 45 do
+		local center = City.randomStreetPoint(Config.BLOCK_SIZE)
+		for _ = 1, math.random(4, 7) do
+			local sz = Vector3.new(math.random(10, 30) / 10, math.random(6, 18) / 10, math.random(10, 30) / 10)
+			part({
+				Name = "Rubble",
+				Size = sz,
+				CFrame = CFrame.new(center + Vector3.new(math.random(-25, 25) / 10, sz.Y / 2 - 0.6, math.random(-25, 25) / 10))
+					* CFrame.Angles(math.random() * 0.8, math.random() * math.pi, math.random() * 0.8),
+				Color = rubbleColors[math.random(#rubbleColors)],
+				Material = Enum.Material.Concrete,
+			}, streets)
+		end
+	end
+
+	-- abandoned sandbag barricades at some intersections
+	for _ = 1, 10 do
+		local ix = (math.random(-R - 1, R) + 0.5) * PITCH
+		local iz = (math.random(-R - 1, R) + 0.5) * PITCH
+		local pos = Vector3.new(ix, 0.2, iz) + Vector3.new(math.random(-5, 5), 0, math.random(-5, 5))
+		if pos.Magnitude > Config.BLOCK_SIZE then
+			local yaw = math.random() * math.pi
+			for k = -2, 2 do
+				part({
+					Name = "Sandbag",
+					Size = Vector3.new(2.2, 1.2, 1.4),
+					CFrame = CFrame.new(pos) * CFrame.Angles(0, yaw, 0) * CFrame.new(k * 2.2, 0.6, 0),
+					Color = Color3.fromRGB(150, 135, 95),
+					Material = Enum.Material.Fabric,
+				}, streets)
+				if k > -2 then
+					part({
+						Name = "Sandbag",
+						Size = Vector3.new(2.2, 1.2, 1.4),
+						CFrame = CFrame.new(pos) * CFrame.Angles(0, yaw, 0) * CFrame.new(k * 2.2 - 1.1, 1.8, 0),
+						Color = Color3.fromRGB(140, 125, 90),
+						Material = Enum.Material.Fabric,
+					}, streets)
+				end
+			end
+		end
+	end
 end
 
 build()
 
--- A random point on a street, at least minDist from the base
-function City.randomStreetPoint(minDist: number): Vector3
-	for _ = 1, 20 do
-		local line = (math.random(-R - 1, R) + 0.5) * PITCH
-		local along = (math.random() * 2 - 1) * R * PITCH
-		local pos = if math.random() < 0.5 then Vector3.new(line, 1, along) else Vector3.new(along, 1, line)
-		if pos.Magnitude >= minDist then
-			return pos
-		end
-	end
-	return Vector3.new(City.EXTENT, 1, 0)
-end
-
 -- Dawn: some opened containers fill up again, smashed furniture comes back
 function City.restock(all: boolean)
 	for _, rec in ipairs(containers) do
-		if rec.opened and (all or math.random() < Config.RESTOCK_CHANCE) then
+		if rec.opened and not rec.single and (all or math.random() < Config.RESTOCK_CHANCE) then
 			rec.opened = false
 			rec.prompt.Enabled = true
 			rec.main.Color = rec.baseColor
@@ -531,6 +630,79 @@ function City.restock(all: boolean)
 			setVisible(b.model, true)
 		end
 	end
+end
+
+-- =====================================================================
+-- SUPPLY DROP
+-- =====================================================================
+local currentDrop: Model? = nil
+
+function City.spawnAirdrop(): Vector3
+	if currentDrop then
+		currentDrop:Destroy()
+		currentDrop = nil
+	end
+	local ground = City.randomStreetPoint(Config.AIRDROP_MIN_DISTANCE)
+	ground = Vector3.new(ground.X, 0.2, ground.Z)
+	local startHeight = 140
+	local rec, model = makeContainer("AirDrop", CFrame.new(ground + Vector3.new(0, startHeight, 0)), root, true)
+	currentDrop = model
+	model.PrimaryPart = rec.main -- pivot = crate body
+	local halfY = rec.main.Size.Y / 2
+	rec.prompt.Enabled = false
+
+	local chute = part({
+		Name = "Parachute",
+		Size = Vector3.new(14, 6, 14),
+		CFrame = rec.main.CFrame * CFrame.new(0, 9, 0),
+		Color = Color3.fromRGB(230, 230, 220),
+		Material = Enum.Material.Fabric,
+		CanCollide = false,
+		CanQuery = false,
+	}, model)
+	local dome = Instance.new("SpecialMesh")
+	dome.MeshType = Enum.MeshType.Sphere -- flattened canopy
+	dome.Parent = chute
+
+	-- red smoke + a marker visible across the city
+	local smoke = Instance.new("Smoke")
+	smoke.Color = Color3.fromRGB(220, 40, 40)
+	smoke.Opacity = 0.5
+	smoke.RiseVelocity = 12
+	smoke.Size = 5
+	smoke.Parent = rec.main
+	local bb = Instance.new("BillboardGui")
+	bb.Size = UDim2.fromOffset(180, 40)
+	bb.StudsOffset = Vector3.new(0, 6, 0)
+	bb.AlwaysOnTop = true
+	bb.MaxDistance = 2000
+	bb.Parent = rec.main
+	local text = Instance.new("TextLabel")
+	text.Size = UDim2.fromScale(1, 1)
+	text.BackgroundTransparency = 1
+	text.Font = Enum.Font.GothamBlack
+	text.TextScaled = true
+	text.TextColor3 = Color3.fromRGB(255, 90, 90)
+	text.TextStrokeTransparency = 0.3
+	text.Text = "📦 HÀNG TIẾP TẾ"
+	text.Parent = bb
+
+	task.spawn(function()
+		local duration = 8
+		local t = 0
+		while t < duration and model.Parent do
+			local dt = task.wait()
+			t += dt
+			local h = startHeight * (1 - math.min(t / duration, 1))
+			model:PivotTo(CFrame.new(ground + Vector3.new(0, h + halfY, 0)) * CFrame.Angles(0, t * 0.3, 0))
+		end
+		if model.Parent then
+			chute:Destroy()
+			model:PivotTo(CFrame.new(ground + Vector3.new(0, halfY, 0)))
+			rec.prompt.Enabled = true
+		end
+	end)
+	return ground
 end
 
 return City

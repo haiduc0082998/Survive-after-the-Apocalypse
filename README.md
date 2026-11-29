@@ -1,6 +1,6 @@
 # Thành Phố Chết – Roblox
 
-Game sinh tồn zombie trong một thành phố bỏ hoang. Bạn khởi đầu **chỉ với một cây xà beng**. Ban ngày vào các toà nhà lục rương, tủ đồ để tìm đồ ăn, nước uống, vũ khí, kể cả súng, và đập bàn ghế, thùng, xe hỏng để lấy vật liệu nâng cấp căn cứ. Ban đêm zombie tràn vào từ rìa thành phố. Sống sót **30 đêm** để chiến thắng. Chơi được 1 người hoặc nhiều người.
+Game sinh tồn ngày tận thế trong một thành phố đổ nát: xe cháy dở, gạch vụn, cửa sổ đóng ván, bụi mù. Bạn khởi đầu **chỉ với một cây xà beng**. Ban ngày vào các toà nhà lục rương, tủ đồ để tìm đồ ăn, nước uống, vũ khí, kể cả súng, và đập bàn ghế, thùng, xe hỏng để lấy vật liệu nâng cấp căn cứ. Ban đêm zombie tràn vào từ rìa thành phố. Sống sót **30 đêm** để chiến thắng. Chơi được 1 người hoặc nhiều người.
 
 ## Cách chơi
 - **Vào nhà lục đồ:** mọi toà nhà đều có cửa đi vào. Tới rương, tủ đồ, tủ lạnh... giữ **E** để cạy mở. Đồ bên trong là ngẫu nhiên, có khi trống trơn.
@@ -16,6 +16,11 @@ Game sinh tồn zombie trong một thành phố bỏ hoang. Bạn khởi đầu 
 - **Đập đồ lấy vật liệu:** cầm vũ khí cận chiến click vào bàn, ghế, thùng gỗ để lấy 🪵 gỗ; thùng sắt, xe hỏng để lấy ⚙ sắt vụn, có khi có cả ⛽ xăng.
 - **Vũ khí:** xà beng (có sẵn) → gậy bóng chày → rìu cứu hoả. Súng lục, shotgun, súng trường dùng chung kho đạn dự trữ, bấm **R** để nạp. Nhặt trùng súng đã có thì được đổi thành đạn.
 - **Sinh tồn:** thanh no và thanh nước giảm dần. **F** để ăn, **G** để uống, **H** để băng bó. Đói hoặc khát quá là mất máu.
+- **Nhiễm trùng ☣:** mỗi cú cắn của zombie có thể làm bạn nhiễm. Mức nhiễm tăng dần, tới 100% là mất máu liên tục. Chỉ **thuốc kháng sinh 💊** (phòng khám, hàng tiếp tế) mới chữa được, bấm **V** để uống.
+- **Tiếng ồn:** nổ súng sẽ gọi mọi zombie trong bán kính 90 stud tới chỗ bạn, kể cả ban ngày. Cân nhắc dùng vũ khí cận chiến.
+- **Chạy nhanh:** giữ **Shift**, tốn thể lực. **L** để bật/tắt đèn pin.
+- **Hàng tiếp tế 📦:** mỗi ngày máy bay thả dù một thùng ở con phố xa căn cứ, có khói đỏ và nhãn nhìn thấy từ xa. Bên trong nhiều đạn, thuốc, xăng, có khi có shotgun hoặc súng trường.
+- **Đài phát thanh 📻:** mỗi sáng phát một bản tin, thường kèm lời khuyên.
 - **Căn cứ** ở giữa thành phố:
   - **Máy phát điện + đèn pha:** zombie sợ ánh sáng, không thấy người đứng trong vùng sáng, bước vào là bị đốt. Máy phát **ăn xăng liên tục**, hết xăng là đèn tắt. Giữ **E** ở máy phát để đổ xăng.
   - **Bàn chế tạo** (bấm **C**):
@@ -24,7 +29,7 @@ Game sinh tồn zombie trong một thành phố bỏ hoang. Bạn khởi đầu 
     - Lắp **Súng máy tự động** (3 cấp)
     - Chế băng gạc, đạn tự chế
 - **Ban ngày (3 phút):** vài zombie lang thang trên phố, chỉ đuổi khi bạn tới gần.
-- **Ban đêm (2 phút):** cả bầy kéo tới, biết tìm đường qua phố và cửa nhà. Cứ 5 đêm lại có **GÃ KHỔNG LỒ**, một con trùm.
+- **Ban đêm (2 phút):** cả bầy kéo tới, biết tìm đường qua phố và cửa nhà. Có **xác sống chạy** (nhanh) và **xác sống béo** (to, trâu, đánh đau). Cứ 5 đêm lại có **GÃ KHỔNG LỒ**, một con trùm.
 - **Bình minh:** zombie cháy rụi, người gục được hồi sinh, một nửa số rương đã mở được làm mới, đồ đạc bị đập mọc lại.
 - Cả đội gục hết là thua, và thành phố làm lại từ đầu.
 

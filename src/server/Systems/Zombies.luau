@@ -178,10 +178,30 @@ function Zombies.spawn(night: number, isBoss: boolean, at: Vector3?)
 		)
 		damage = Config.ZOMBIE_DAMAGE
 		range = Config.ZOMBIE_ATTACK_RANGE
-		if night >= 3 and math.random() < Config.RUNNER_CHANCE then
+		local roll = math.random()
+		local runnerChance = if night >= 3 then Config.RUNNER_CHANCE else 0
+		if roll < runnerChance then
 			zombie.Name = "Xác sống chạy" -- faster but weaker
 			hp = math.floor(hp * 0.6)
 			speed += 6
+		elseif night >= 2 and roll < runnerChance + Config.FAT_CHANCE then
+			zombie.Name = "Xác sống béo" -- slow, tanky, hits hard
+			hp = math.floor(hp * Config.FAT_HEALTH_MULT)
+			speed = math.max(6, speed - Config.FAT_SPEED_PENALTY)
+			damage = math.floor(damage * Config.FAT_DAMAGE_MULT)
+			range += 1
+			pcall(function()
+				zombie:ScaleTo(Config.FAT_SCALE)
+			end)
+			local bodyColors = zombie:FindFirstChildOfClass("BodyColors")
+			if bodyColors then
+				bodyColors:Destroy() -- otherwise it would override the tint below
+			end
+			for _, d in ipairs(zombie:GetDescendants()) do
+				if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" then
+					d.Color = d.Color:Lerp(Color3.fromRGB(90, 110, 50), 0.4)
+				end
+			end
 		end
 	end
 
@@ -340,7 +360,23 @@ local function moveZombie(zombie: Model, zHum: Humanoid, zRoot: BasePart, target
 	end
 end
 
-type Target = { hum: Humanoid, root: BasePart, char: Model }
+type Target = { hum: Humanoid, root: BasePart, char: Model, player: Player }
+
+-- Gunshots: zombies within earshot hunt the shooter for a while, even by day
+type Noise = { player: Player, untilTime: number }
+local noise: { [Model]: Noise } = setmetatable({}, { __mode = "k" }) :: any
+
+function Zombies.alert(player: Player, pos: Vector3)
+	local untilTime = os.clock() + Config.NOISE_DURATION
+	for _, child in ipairs(folder:GetChildren()) do
+		local zRoot = child:FindFirstChild("HumanoidRootPart")
+		if child:IsA("Model") and zRoot and zRoot:IsA("BasePart") then
+			if (zRoot.Position - pos).Magnitude <= Config.GUN_NOISE_RADIUS then
+				noise[child] = { player = player, untilTime = untilTime }
+			end
+		end
+	end
+end
 
 local function tick()
 	local targets: { Target } = {}
@@ -350,7 +386,7 @@ local function tick()
 		local root = char and char:FindFirstChild("HumanoidRootPart")
 		-- players inside the campfire light are invisible to creatures
 		if hum and char and root and root:IsA("BasePart") and not Base.isInLight(root.Position) then
-			table.insert(targets, { hum = hum, root = root, char = char })
+			table.insert(targets, { hum = hum, root = root, char = char, player = p })
 		end
 	end
 
@@ -372,6 +408,14 @@ local function tick()
 			if best and isDay and bestDist > Config.DAY_AGGRO_RANGE then
 				best = nil -- by day they only notice you up close
 			end
+			local heard = noise[zombie]
+			if heard and now < heard.untilTime then
+				for _, t in ipairs(targets) do
+					if t.player == heard.player then
+						best, bestDist = t, (t.root.Position - zRoot.Position).Magnitude
+					end
+				end
+			end
 			if Base.isInLight(zRoot.Position) then
 				-- stepped into the light: burn and back off
 				zHum:TakeDamage(Config.LIGHT_BURN_DPS * Config.AI_TICK)
@@ -386,6 +430,7 @@ local function tick()
 				if bestDist <= range and now - (lastAttack[zombie] or 0) >= Config.ZOMBIE_ATTACK_COOLDOWN then
 					lastAttack[zombie] = now
 					best.hum:TakeDamage((zombie:GetAttribute("Damage") or Config.ZOMBIE_DAMAGE) :: number)
+					PlayerData.onBitten(best.player)
 				end
 			elseif isDay then
 				-- shamble around aimlessly

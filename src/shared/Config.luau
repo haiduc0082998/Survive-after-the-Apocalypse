@@ -114,6 +114,7 @@ Config.Containers = {
 			{ Item = "Scrap", Chance = 0.4, Min = 2, Max = 4 },
 			{ Item = "Ammo", Chance = 0.3, Min = 6, Max = 15 },
 			{ Item = "Bandage", Chance = 0.2, Min = 1, Max = 1 },
+			{ Item = "Medicine", Chance = 0.05, Min = 1, Max = 1 },
 			{ Item = "Fuel", Chance = 0.15, Min = 1, Max = 1 },
 			{ Item = "Bat", Chance = 0.1, Min = 1, Max = 1 },
 			{ Item = "Pistol", Chance = 0.07, Min = 1, Max = 1 },
@@ -146,6 +147,7 @@ Config.Containers = {
 		Color = Color3.fromRGB(240, 240, 240),
 		Loot = {
 			{ Item = "Bandage", Chance = 0.8, Min = 1, Max = 3 },
+			{ Item = "Medicine", Chance = 0.4, Min = 1, Max = 1 },
 			{ Item = "Water", Chance = 0.4, Min = 1, Max = 2 },
 		},
 	},
@@ -157,6 +159,22 @@ Config.Containers = {
 			{ Item = "Scrap", Chance = 0.8, Min = 2, Max = 5 },
 			{ Item = "Fuel", Chance = 0.5, Min = 1, Max = 2 },
 			{ Item = "FireAxe", Chance = 0.08, Min = 1, Max = 1 },
+		},
+	},
+	-- Hàng tiếp tế thả dù: mỗi ngày 1 thùng ở một con phố ngẫu nhiên
+	AirDrop = {
+		Name = "Hàng tiếp tế",
+		Size = Vector3.new(4, 3, 4),
+		Color = Color3.fromRGB(70, 95, 60),
+		Loot = {
+			{ Item = "Ammo", Chance = 1, Min = 20, Max = 40 },
+			{ Item = "Medicine", Chance = 0.7, Min = 1, Max = 2 },
+			{ Item = "Bandage", Chance = 0.8, Min = 2, Max = 3 },
+			{ Item = "Food", Chance = 0.8, Min = 2, Max = 4 },
+			{ Item = "Water", Chance = 0.8, Min = 2, Max = 4 },
+			{ Item = "Fuel", Chance = 0.7, Min = 1, Max = 2 },
+			{ Item = "Shotgun", Chance = 0.3, Min = 1, Max = 1 },
+			{ Item = "Rifle", Chance = 0.25, Min = 1, Max = 1 },
 		},
 	},
 } :: { [string]: Container }
@@ -173,17 +191,18 @@ Config.Breakables = {
 } :: { [string]: Breakable }
 
 -- ===== Vật phẩm =====
-Config.ITEMS = { "Food", "Water", "Bandage", "Ammo", "Wood", "Scrap", "Fuel" }
+Config.ITEMS = { "Food", "Water", "Bandage", "Medicine", "Ammo", "Wood", "Scrap", "Fuel" }
 Config.ITEM_NAMES = {
 	Food = "Đồ ăn",
 	Water = "Nước",
 	Bandage = "Băng gạc",
+	Medicine = "Kháng sinh",
 	Ammo = "Đạn",
 	Wood = "Gỗ",
 	Scrap = "Sắt vụn",
 	Fuel = "Xăng",
 }
-Config.ITEM_ICONS = { Food = "🥫", Water = "💧", Bandage = "🩹", Ammo = "🔫", Wood = "🪵", Scrap = "⚙", Fuel = "⛽" }
+Config.ITEM_ICONS = { Food = "🥫", Water = "💧", Bandage = "🩹", Medicine = "💊", Ammo = "🔫", Wood = "🪵", Scrap = "⚙", Fuel = "⛽" }
 Config.START_ITEMS = { Food = 1, Water = 1 }
 
 -- ===== Sinh tồn =====
@@ -195,6 +214,43 @@ Config.STARVE_DAMAGE = 3 -- mỗi giây khi đói lả hoặc khát khô
 Config.FOOD_HUNGER = 40
 Config.WATER_THIRST = 45
 Config.BANDAGE_HEAL = 50
+
+-- Nhiễm trùng: bị zombie cắn có thể nhiễm; nhiễm sẽ tăng dần, tới 100 là mất máu liên tục.
+-- Chỉ thuốc kháng sinh (phòng khám, hàng tiếp tế) mới chữa được.
+Config.INFECT_CHANCE = 0.25 -- mỗi cú cắn
+Config.INFECT_ON_BITE = 10
+Config.INFECT_RATE = 0.5 -- mỗi giây khi đã nhiễm
+Config.INFECT_MAX = 100
+Config.INFECT_DAMAGE = 4 -- mỗi giây khi nhiễm 100%
+
+-- Chạy nhanh (Shift) — xử lý ở client
+Config.WALK_SPEED = 16
+Config.SPRINT_SPEED = 24
+Config.STAMINA_MAX = 100
+Config.STAMINA_DRAIN = 22 -- mỗi giây khi chạy
+Config.STAMINA_REGEN = 14
+
+-- Tiếng ồn: nổ súng sẽ gọi zombie quanh đó tới, kể cả ban ngày
+Config.GUN_NOISE_RADIUS = 90
+Config.NOISE_DURATION = 10
+
+-- Hàng tiếp tế thả dù mỗi ngày
+Config.AIRDROP_AT = 0.3 -- thả lúc 30% thời gian ban ngày
+Config.AIRDROP_MIN_DISTANCE = 110 -- cách căn cứ tối thiểu
+
+-- Đài phát thanh mỗi sáng
+Config.RADIO_LINES = {
+	"...đây là đài khẩn cấp. Nếu còn ai nghe được, hãy tránh xa các khu chợ đông người...",
+	"...lực lượng cứu hộ đã rút khỏi thành phố. Lặp lại: đã rút khỏi thành phố...",
+	"...nước máy không còn an toàn. Chỉ uống nước đóng chai...",
+	"...chúng bị thu hút bởi tiếng động. Đừng nổ súng nếu không cần thiết...",
+	"...ai bị cắn hãy tìm kháng sinh ngay, đừng đợi sốt...",
+	"...máy bay tiếp tế sẽ thả hàng trong ngày. Tìm khói đỏ...",
+	"...ban đêm chúng đông gấp bội. Giữ đèn sáng, giữ đèn sáng...",
+	"...đây là ngày thứ mấy rồi? Tôi không còn đếm nữa... còn ai không?",
+	"...con lớn nhất xuất hiện mỗi vài đêm. Đừng đối đầu một mình...",
+	"...gara và trạm xăng vẫn còn nhiên liệu. Đi theo nhóm...",
+}
 
 -- ===== Căn cứ =====
 -- Đèn pha chạy bằng máy phát điện. Zombie sợ ánh sáng: không thấy người đứng trong vùng sáng,
@@ -235,6 +291,11 @@ Config.ZOMBIE_DAMAGE = 12
 Config.ZOMBIE_ATTACK_RANGE = 4.5
 Config.ZOMBIE_ATTACK_COOLDOWN = 1
 Config.RUNNER_CHANCE = 0.15
+Config.FAT_CHANCE = 0.12 -- "xác sống béo" từ đêm 2: trâu, chậm, đánh đau
+Config.FAT_HEALTH_MULT = 3
+Config.FAT_SPEED_PENALTY = 4
+Config.FAT_DAMAGE_MULT = 1.6
+Config.FAT_SCALE = 1.3
 Config.AI_TICK = 0.25
 
 Config.PATH_RECOMPUTE = 1.5

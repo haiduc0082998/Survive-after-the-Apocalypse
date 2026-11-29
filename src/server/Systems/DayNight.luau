@@ -12,12 +12,15 @@ local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Co
 local PlayerData = require(script.Parent:WaitForChild("PlayerData"))
 local City = require(script.Parent:WaitForChild("City"))
 local Base = require(script.Parent:WaitForChild("Base"))
+local Net = require(script.Parent:WaitForChild("Net"))
 local Zombies = require(script.Parent:WaitForChild("Zombies"))
 
 local DayNight = {}
 
 -- Fallen players wait for dawn to come back
 Players.CharacterAutoLoads = false
+-- Shift is used for sprinting, so turn off Roblox's Shift Lock
+game:GetService("StarterPlayer").EnableMouseLockOption = false
 
 for name, value in pairs({
 	State = "Waiting",
@@ -33,22 +36,39 @@ end
 
 local TICK = 0.5
 
+-- Apocalypse look: dusty haze + washed-out colours
+local atmosphere = Lighting:FindFirstChildOfClass("Atmosphere") or Instance.new("Atmosphere")
+atmosphere.Parent = Lighting
+local grade = Instance.new("ColorCorrectionEffect")
+grade.Name = "ApocalypseGrade"
+grade.Saturation = -0.35
+grade.Contrast = 0.12
+grade.TintColor = Color3.fromRGB(255, 240, 220)
+grade.Parent = Lighting
+Lighting.EnvironmentDiffuseScale = 0.4
+
 local function setDayLighting(progress: number)
 	Lighting.ClockTime = 7 + progress * 11 -- 7:00 -> 18:00
-	Lighting.Brightness = 2
-	Lighting.OutdoorAmbient = Color3.fromRGB(128, 128, 128)
-	Lighting.FogColor = Color3.fromRGB(150, 170, 160)
-	Lighting.FogStart = 60
-	Lighting.FogEnd = 450
+	Lighting.Brightness = 1.6
+	Lighting.OutdoorAmbient = Color3.fromRGB(110, 105, 100)
+	atmosphere.Density = 0.38
+	atmosphere.Offset = 0.1
+	atmosphere.Haze = 2.2
+	atmosphere.Glare = 0.2
+	atmosphere.Color = Color3.fromRGB(190, 175, 150)
+	atmosphere.Decay = Color3.fromRGB(110, 95, 80)
 end
 
 local function setNightLighting(progress: number)
 	Lighting.ClockTime = (18.5 + progress * 11) % 24 -- 18:30 -> 05:30
-	Lighting.Brightness = 0.6
-	Lighting.OutdoorAmbient = Color3.fromRGB(35, 35, 55)
-	Lighting.FogColor = Color3.fromRGB(10, 12, 20)
-	Lighting.FogStart = 20
-	Lighting.FogEnd = 160
+	Lighting.Brightness = 0.5
+	Lighting.OutdoorAmbient = Color3.fromRGB(30, 30, 45)
+	atmosphere.Density = 0.5
+	atmosphere.Offset = 0
+	atmosphere.Haze = 1.5
+	atmosphere.Glare = 0
+	atmosphere.Color = Color3.fromRGB(40, 45, 60)
+	atmosphere.Decay = Color3.fromRGB(20, 20, 30)
 end
 
 local loading: { [Player]: boolean } = {}
@@ -87,6 +107,8 @@ end
 -- Returns false if everyone fell
 local function runDay(day: number): boolean
 	workspace:SetAttribute("Day", day)
+	workspace:SetAttribute("Radio", nil) -- so the client sees a change even if the same line repeats
+	workspace:SetAttribute("Radio", Config.RADIO_LINES[math.random(#Config.RADIO_LINES)])
 	workspace:SetAttribute("State", "Day")
 	workspace:SetAttribute("Zombies", 0)
 	respawnDeadPlayers()
@@ -97,7 +119,13 @@ local function runDay(day: number): boolean
 	task.wait(1) -- let characters load before checking
 
 	local elapsed = 0
+	local dropped = false
 	while elapsed < Config.DAY_LENGTH do
+		if not dropped and elapsed >= Config.DAY_LENGTH * Config.AIRDROP_AT then
+			dropped = true
+			City.spawnAirdrop()
+			Net.Notify:FireAllClients("📦 Máy bay vừa thả hàng tiếp tế! Tìm khói đỏ trong thành phố", true)
+		end
 		setDayLighting(elapsed / Config.DAY_LENGTH)
 		workspace:SetAttribute("Timer", math.ceil(Config.DAY_LENGTH - elapsed))
 		Base.tick(TICK, false)

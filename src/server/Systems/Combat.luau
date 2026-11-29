@@ -307,6 +307,7 @@ local function onShoot(player: Player, targetPos: any)
 	end
 	data.LastShot = now
 	tool:SetAttribute("Ammo", mag - 1)
+	Zombies.alert(player, head.Position) -- gunshots are loud
 
 	local origin = head.Position
 	if (targetPos - origin).Magnitude < 0.1 then
@@ -387,7 +388,7 @@ local function onUse(player: Player, item: any)
 		return
 	end
 	data.LastUse = now
-	if item ~= "Food" and item ~= "Water" and item ~= "Bandage" then
+	if item ~= "Food" and item ~= "Water" and item ~= "Bandage" and item ~= "Medicine" then
 		return
 	end
 	if PlayerData.getItem(player, item) <= 0 then
@@ -411,6 +412,13 @@ local function onUse(player: Player, item: any)
 		end
 		player:SetAttribute("Thirst", math.min(Config.THIRST_MAX, thirst + Config.WATER_THIRST))
 		Net.notify(player, "Ực ực! 💧", true)
+	elseif item == "Medicine" then
+		if ((player:GetAttribute("Infection") or 0) :: number) <= 0 then
+			Net.notify(player, "Bạn không bị nhiễm trùng", false)
+			return
+		end
+		player:SetAttribute("Infection", 0)
+		Net.notify(player, "Đã uống kháng sinh 💊 – hết nhiễm trùng!", true)
 	else
 		if hum.Health >= hum.MaxHealth then
 			Net.notify(player, "Máu đã đầy", false)

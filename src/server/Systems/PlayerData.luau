@@ -39,6 +39,7 @@ local function resetItems(player: Player)
 	end
 	player:SetAttribute("Hunger", Config.HUNGER_MAX)
 	player:SetAttribute("Thirst", Config.THIRST_MAX)
+	player:SetAttribute("Infection", 0)
 end
 
 function PlayerData.get(player: Player): Data?
@@ -166,6 +167,7 @@ function PlayerData.init()
 		player.CharacterAdded:Connect(function()
 			player:SetAttribute("Hunger", Config.HUNGER_MAX)
 			player:SetAttribute("Thirst", Config.THIRST_MAX)
+			player:SetAttribute("Infection", 0)
 		end)
 	end
 	Players.PlayerAdded:Connect(onPlayerAdded)
@@ -177,7 +179,15 @@ function PlayerData.init()
 	end)
 end
 
--- Hunger + thirst loop
+-- Called by Zombies when a zombie lands a hit
+function PlayerData.onBitten(player: Player)
+	if math.random() < Config.INFECT_CHANCE then
+		local infection = (player:GetAttribute("Infection") or 0) :: number
+		player:SetAttribute("Infection", math.min(Config.INFECT_MAX, infection + Config.INFECT_ON_BITE))
+	end
+end
+
+-- Hunger + thirst + infection loop
 function PlayerData.start()
 	while true do
 		task.wait(1)
@@ -190,6 +200,14 @@ function PlayerData.start()
 				player:SetAttribute("Thirst", thirst)
 				if hunger <= 0 or thirst <= 0 then
 					hum:TakeDamage(Config.STARVE_DAMAGE)
+				end
+				local infection = (player:GetAttribute("Infection") or 0) :: number
+				if infection > 0 then
+					infection = math.min(Config.INFECT_MAX, infection + Config.INFECT_RATE)
+					player:SetAttribute("Infection", infection)
+					if infection >= Config.INFECT_MAX then
+						hum:TakeDamage(Config.INFECT_DAMAGE)
+					end
 				end
 			end
 		end

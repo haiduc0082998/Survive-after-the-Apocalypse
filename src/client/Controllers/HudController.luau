@@ -118,11 +118,35 @@ function HudController.start()
 	-- ===== Bottom left: tool, hunger, health =====
 	local toolLabel = label({
 		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.new(0, 16, 1, -118),
+		Position = UDim2.new(0, 16, 1, -152),
 		Size = UDim2.new(0, 280, 0, 30),
 		Font = Enum.Font.GothamBlack,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextStrokeTransparency = 0.5,
+		Text = "",
+	}, gui)
+	local infectBack, infectFill, infectText = bar(gui, UDim2.new(0, 16, 1, -118), UDim2.new(0, 280, 0, 24), Color3.fromRGB(150, 70, 200), Vector2.new(0, 1))
+	infectBack.Visible = false
+	local staminaBack, staminaFill = bar(gui, UDim2.new(0.5, 0, 1, -22), UDim2.new(0, 240, 0, 8), Color3.fromRGB(230, 220, 120), Vector2.new(0.5, 1))
+	staminaBack.Visible = false
+
+	-- red flash when hurt
+	local hurtFlash = make("Frame", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = Color3.fromRGB(180, 0, 0),
+		BackgroundTransparency = 1,
+		ZIndex = 0,
+	}, gui)
+
+	-- radio broadcast line
+	local radioLabel = label({
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -190),
+		Size = UDim2.new(0, 640, 0, 26),
+		Font = Enum.Font.GothamMedium,
+		TextColor3 = Color3.fromRGB(200, 230, 200),
+		TextStrokeTransparency = 0.5,
+		TextTransparency = 1,
 		Text = "",
 	}, gui)
 	local _, thirstFill, thirstText = bar(gui, UDim2.new(0, 16, 1, -84), UDim2.new(0, 280, 0, 24), Color3.fromRGB(70, 150, 230), Vector2.new(0, 1))
@@ -152,11 +176,11 @@ function HudController.start()
 	end
 	label({
 		LayoutOrder = 9,
-		Size = UDim2.new(1, 0, 0, 18),
+		Size = UDim2.new(1, 0, 0, 34),
 		Font = Enum.Font.Gotham,
 		TextColor3 = Color3.fromRGB(190, 190, 190),
 		TextXAlignment = Enum.TextXAlignment.Left,
-		Text = "F ăn · G uống · H băng · R nạp · C bàn",
+		Text = "F ăn · G uống · H băng · V thuốc\nR nạp · C bàn · Shift chạy · L đèn",
 	}, resPanel)
 
 	-- ===== Crafting panel =====
@@ -358,6 +382,12 @@ function HudController.start()
 		for _, res in ipairs(Config.ITEMS) do
 			resLabels[res].Text = Config.ITEM_ICONS[res] .. " " .. Config.ITEM_NAMES[res] .. ": " .. (player:GetAttribute(res) or 0)
 		end
+		local infection = (player:GetAttribute("Infection") or 0) :: number
+		infectBack.Visible = infection > 0
+		infectFill.Size = UDim2.new(math.clamp(infection / Config.INFECT_MAX, 0, 1), 0, 1, 0)
+		infectText.Text = if infection >= Config.INFECT_MAX
+			then "☣ NHIỄM NẶNG! Uống kháng sinh (V)"
+			else "☣ Nhiễm trùng: " .. math.floor(infection) .. "%"
 		local thirst = (player:GetAttribute("Thirst") or 0) :: number
 		thirstFill.Size = UDim2.new(math.clamp(thirst / Config.THIRST_MAX, 0, 1), 0, 1, 0)
 		thirstText.Text = if thirst <= 0 then "💧 KHÁT KHÔ! Uống nước đi (G)" else "💧 Nước: " .. math.floor(thirst)
@@ -423,6 +453,19 @@ function HudController.start()
 	for _, attr in ipairs({ "LightLevel", "FenceLevel", "TurretLevel" }) do
 		workspace:GetAttributeChangedSignal(attr):Connect(updateCraft)
 	end
+	workspace:GetAttributeChangedSignal("Radio"):Connect(function()
+		local line = workspace:GetAttribute("Radio")
+		if typeof(line) ~= "string" then
+			return
+		end
+		radioLabel.Text = "📻 " .. line
+		radioLabel.TextTransparency = 0
+		radioLabel.TextStrokeTransparency = 0.5
+		TweenService:Create(radioLabel, TweenInfo.new(2, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0, false, 9), {
+			TextTransparency = 1,
+			TextStrokeTransparency = 1,
+		}):Play()
+	end)
 	workspace:GetAttributeChangedSignal("BossHealth"):Connect(updateBoss)
 	workspace:GetAttributeChangedSignal("BossMaxHealth"):Connect(updateBoss)
 	player.AttributeChanged:Connect(function()
@@ -525,6 +568,29 @@ function HudController.start()
 		child.AttributeChanged:Connect(updateTool)
 	end
 
+	-- Flashlight (client-only light on your head)
+	local flashlightOn = false
+	local function applyFlashlight(char: Model?)
+		local head = char and char:FindFirstChild("Head")
+		if not head then
+			return
+		end
+		local light = head:FindFirstChild("Flashlight")
+		if flashlightOn and not light then
+			local spot = Instance.new("SpotLight")
+			spot.Name = "Flashlight"
+			spot.Range = 50
+			spot.Angle = 55
+			spot.Brightness = 3
+			spot.Shadows = true
+			spot.Color = Color3.fromRGB(255, 245, 220)
+			spot.Face = Enum.NormalId.Front
+			spot.Parent = head
+		elseif not flashlightOn and light then
+			light:Destroy()
+		end
+	end
+
 	local function onCharacter(char: Model)
 		holding = false
 		craftPanel.Visible = false
@@ -543,7 +609,14 @@ function HudController.start()
 		end))
 
 		local hum = char:WaitForChild("Humanoid") :: Humanoid
+		local lastHealth = hum.Health
+		hum.WalkSpeed = Config.WALK_SPEED
 		local function updateHealth()
+			if hum.Health < lastHealth - 0.5 then
+				hurtFlash.BackgroundTransparency = 0.65
+				TweenService:Create(hurtFlash, TweenInfo.new(0.5), { BackgroundTransparency = 1 }):Play()
+			end
+			lastHealth = hum.Health
 			local ratio = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
 			hpFill.Size = UDim2.new(ratio, 0, 1, 0)
 			hpFill.BackgroundColor3 = RED:Lerp(Color3.fromRGB(90, 200, 90), ratio)
@@ -551,6 +624,13 @@ function HudController.start()
 			updateTop()
 		end
 		table.insert(charConns, hum.HealthChanged:Connect(updateHealth))
+		applyFlashlight(char)
+		-- avatar loading can replace the Head; re-attach the flashlight if so
+		table.insert(charConns, char.ChildAdded:Connect(function(child)
+			if child.Name == "Head" then
+				applyFlashlight(char)
+			end
+		end))
 		updateHealth()
 		updateTool()
 	end
@@ -632,11 +712,48 @@ function HudController.start()
 			useEvent:FireServer("Water")
 		elseif input.KeyCode == Enum.KeyCode.H then
 			useEvent:FireServer("Bandage")
+		elseif input.KeyCode == Enum.KeyCode.V then
+			useEvent:FireServer("Medicine")
+		elseif input.KeyCode == Enum.KeyCode.L then
+			flashlightOn = not flashlightOn
+			applyFlashlight(player.Character)
+			showToast(if flashlightOn then "🔦 Bật đèn pin" else "🔦 Tắt đèn pin", true)
 		elseif input.KeyCode == Enum.KeyCode.R then
 			reloadEvent:FireServer()
 		elseif input.KeyCode == Enum.KeyCode.C and not nearBench() then
 			showToast("Hãy tới bàn chế tạo ở căn cứ", false)
 		end
+	end)
+
+	-- Sprint with Shift (stamina drains while running)
+	local stamina = Config.STAMINA_MAX
+	local exhausted = false
+	RunService.RenderStepped:Connect(function(dt)
+		local char = player.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not hum or hum.Health <= 0 then
+			return
+		end
+		-- out of breath: must recover 30% before sprinting again
+		if stamina <= 0 then
+			exhausted = true
+		elseif stamina >= Config.STAMINA_MAX * 0.3 then
+			exhausted = false
+		end
+		local wantsSprint = not exhausted
+			and UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+			and hum.MoveDirection.Magnitude > 0.1
+		if wantsSprint then
+			stamina = math.max(0, stamina - Config.STAMINA_DRAIN * dt)
+		else
+			stamina = math.min(Config.STAMINA_MAX, stamina + Config.STAMINA_REGEN * dt)
+		end
+		local speed = if wantsSprint then Config.SPRINT_SPEED else Config.WALK_SPEED
+		if hum.WalkSpeed ~= speed then
+			hum.WalkSpeed = speed
+		end
+		staminaBack.Visible = stamina < Config.STAMINA_MAX
+		staminaFill.Size = UDim2.new(stamina / Config.STAMINA_MAX, 0, 1, 0)
 	end)
 
 	updateTop()
