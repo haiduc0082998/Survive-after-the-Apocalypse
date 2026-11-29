@@ -64,8 +64,8 @@ workspace = item(
     "Workspace",
     "Workspace",
     [
-        part("Part", "Baseplate", (600, 16, 600), (0, -8, 0), (60, 80, 45)),
-        part("SpawnLocation", "SpawnLocation", (12, 1, 12), (0, 0.5, 0), (90, 90, 95)),
+        part("Part", "Baseplate", (800, 16, 800), (0, -8, 0), (70, 75, 65)),
+        part("SpawnLocation", "SpawnLocation", (10, 1, 10), (0, 0.9, 6), (90, 90, 95)),
     ],
 )
 replicated = item("ReplicatedStorage", "ReplicatedStorage", [item("Folder", "Shared", folder_children(src / "shared"))])

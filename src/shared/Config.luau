@@ -5,57 +5,226 @@
 
 local Config = {}
 
-Config.GAME_NAME = "ĐÊM RỪNG SÂU"
+Config.GAME_NAME = "THÀNH PHỐ CHẾT"
 
 -- ===== Ngày / đêm =====
-Config.NIGHTS_TO_WIN = 30 -- sống sót ngần này đêm là thắng
-Config.DAY_LENGTH = 150 -- giây
-Config.NIGHT_LENGTH = 120 -- giây
+Config.NIGHTS_TO_WIN = 30
+Config.DAY_LENGTH = 180 -- giây
+Config.NIGHT_LENGTH = 120
 
--- ===== Bản đồ =====
-Config.CAMP_POSITION = Vector3.new(0, 0, -16) -- tâm trại (lửa trại)
-Config.BENCH_OFFSET = Vector3.new(14, 0, -8) -- bàn chế tạo so với lửa trại
-Config.FOREST_INNER = 48 -- rừng bắt đầu cách trại
-Config.FOREST_OUTER = 230 -- rừng kết thúc
-Config.TREE_COUNT = 150
-Config.ROCK_COUNT = 45
-Config.BUSH_COUNT = 35
-Config.TREE_HITS = 4 -- chặt mấy nhát thì đổ
-Config.ROCK_HITS = 5
-Config.TREE_REGROW = 90 -- giây mọc lại
-Config.ROCK_REGROW = 120
-Config.BUSH_REGROW = 60
-Config.BERRIES_PER_BUSH = 2
+-- ===== Thành phố =====
+Config.BLOCK_SIZE = 58 -- một ô phố (không tính đường)
+Config.ROAD_WIDTH = 18
+Config.CITY_RADIUS = 3 -- số ô phố tính từ tâm ra mỗi phía (3 => lưới 7x7)
+Config.BUILDING_HEIGHT = 14
+Config.DOOR_WIDTH = 7
+Config.DOOR_HEIGHT = 9
+Config.CARS_PER_ROAD = 0.5 -- xác suất có xe hỏng ở mỗi đoạn đường
+Config.RESTOCK_CHANCE = 0.5 -- mỗi sáng, xác suất 1 rương đã mở được làm mới
 
--- ===== Lửa trại =====
--- Quái không dám vào vùng sáng của lửa. Hết củi = hết vùng an toàn!
-Config.FIRE_START_FUEL = 60
-Config.FIRE_MAX_FUEL = { 100, 150, 210, 280 } -- theo cấp lửa
-Config.FIRE_RADIUS = { 26, 34, 44, 56 } -- bán kính vùng sáng khi đầy củi (tối đa 60)
-Config.FIRE_MIN_RADIUS_RATIO = 0.45 -- gần hết củi thì vùng sáng co lại còn 45%
-Config.FIRE_DECAY_DAY = 0.25 -- củi cháy mỗi giây ban ngày
-Config.FIRE_DECAY_NIGHT = 0.6 -- và ban đêm
-Config.FUEL_PER_WOOD = 8
-Config.FIRE_BURN_DPS = 25 -- quái lỡ bước vào vùng sáng bị đốt mỗi giây
-Config.FIRE_UPGRADES = { -- giá nâng lửa lên cấp 2, 3, 4
-	{ Wood = 30, Stone = 15 },
-	{ Wood = 60, Stone = 35 },
-	{ Wood = 100, Stone = 60 },
+-- Loại nhà: Weight = độ phổ biến, Containers = các loại tủ/rương bên trong
+export type BuildingType = {
+	Sign: string,
+	Weight: number,
+	Color: Color3,
+	Containers: { string },
+	ContainerCount: { number }, -- {min, max}
+	Furniture: { string },
+	FurnitureCount: { number },
 }
+Config.BuildingTypes = {
+	House = {
+		Sign = "NHÀ DÂN",
+		Weight = 5,
+		Color = Color3.fromRGB(170, 150, 130),
+		Containers = { "Fridge", "Cabinet", "Chest" },
+		ContainerCount = { 2, 3 },
+		Furniture = { "Table", "Chair", "Chair", "Crate" },
+		FurnitureCount = { 3, 5 },
+	},
+	Market = {
+		Sign = "SIÊU THỊ",
+		Weight = 2,
+		Color = Color3.fromRGB(140, 160, 180),
+		Containers = { "Shelf", "Shelf", "Fridge" },
+		ContainerCount = { 3, 5 },
+		Furniture = { "Crate", "Crate", "Barrel" },
+		FurnitureCount = { 2, 4 },
+	},
+	Police = {
+		Sign = "ĐỒN CẢNH SÁT",
+		Weight = 1,
+		Color = Color3.fromRGB(90, 100, 130),
+		Containers = { "GunLocker", "GunLocker", "Cabinet" },
+		ContainerCount = { 2, 3 },
+		Furniture = { "Table", "Chair", "Barrel" },
+		FurnitureCount = { 2, 4 },
+	},
+	Clinic = {
+		Sign = "PHÒNG KHÁM",
+		Weight = 1,
+		Color = Color3.fromRGB(200, 200, 205),
+		Containers = { "MedCabinet", "MedCabinet", "Fridge" },
+		ContainerCount = { 2, 3 },
+		Furniture = { "Table", "Chair" },
+		FurnitureCount = { 2, 3 },
+	},
+	Garage = {
+		Sign = "GARA",
+		Weight = 2,
+		Color = Color3.fromRGB(120, 110, 100),
+		Containers = { "Toolbox", "Toolbox", "Chest" },
+		ContainerCount = { 2, 3 },
+		Furniture = { "Barrel", "Barrel", "Crate", "Car" },
+		FurnitureCount = { 2, 4 },
+	},
+} :: { [string]: BuildingType }
+
+-- ===== Đồ trong nhà =====
+-- Mỗi dòng loot: Item, Chance (0..1), Min, Max
+export type LootRoll = { Item: string, Chance: number, Min: number, Max: number }
+export type Container = { Name: string, Size: Vector3, Color: Color3, Loot: { LootRoll } }
+Config.Containers = {
+	Fridge = {
+		Name = "Tủ lạnh",
+		Size = Vector3.new(3, 6, 2.5),
+		Color = Color3.fromRGB(230, 230, 235),
+		Loot = {
+			{ Item = "Food", Chance = 0.6, Min = 1, Max = 2 },
+			{ Item = "Water", Chance = 0.7, Min = 1, Max = 2 },
+		},
+	},
+	Cabinet = {
+		Name = "Tủ đồ",
+		Size = Vector3.new(3.5, 5, 1.6),
+		Color = Color3.fromRGB(120, 85, 55),
+		Loot = {
+			{ Item = "Food", Chance = 0.3, Min = 1, Max = 1 },
+			{ Item = "Water", Chance = 0.3, Min = 1, Max = 1 },
+			{ Item = "Bandage", Chance = 0.25, Min = 1, Max = 1 },
+			{ Item = "Ammo", Chance = 0.15, Min = 6, Max = 12 },
+			{ Item = "Bat", Chance = 0.06, Min = 1, Max = 1 },
+		},
+	},
+	Chest = {
+		Name = "Rương",
+		Size = Vector3.new(3.2, 2, 2),
+		Color = Color3.fromRGB(140, 95, 50),
+		Loot = {
+			{ Item = "Scrap", Chance = 0.4, Min = 2, Max = 4 },
+			{ Item = "Ammo", Chance = 0.3, Min = 6, Max = 15 },
+			{ Item = "Bandage", Chance = 0.2, Min = 1, Max = 1 },
+			{ Item = "Fuel", Chance = 0.15, Min = 1, Max = 1 },
+			{ Item = "Bat", Chance = 0.1, Min = 1, Max = 1 },
+			{ Item = "Pistol", Chance = 0.07, Min = 1, Max = 1 },
+		},
+	},
+	Shelf = {
+		Name = "Kệ hàng",
+		Size = Vector3.new(6, 5, 1.6),
+		Color = Color3.fromRGB(180, 180, 185),
+		Loot = {
+			{ Item = "Food", Chance = 0.75, Min = 1, Max = 3 },
+			{ Item = "Water", Chance = 0.75, Min = 1, Max = 3 },
+		},
+	},
+	GunLocker = {
+		Name = "Tủ súng",
+		Size = Vector3.new(2.6, 6, 1.6),
+		Color = Color3.fromRGB(60, 75, 60),
+		Loot = {
+			{ Item = "Ammo", Chance = 0.75, Min = 10, Max = 24 },
+			{ Item = "Pistol", Chance = 0.3, Min = 1, Max = 1 },
+			{ Item = "Shotgun", Chance = 0.15, Min = 1, Max = 1 },
+			{ Item = "Rifle", Chance = 0.07, Min = 1, Max = 1 },
+			{ Item = "Bandage", Chance = 0.3, Min = 1, Max = 1 },
+		},
+	},
+	MedCabinet = {
+		Name = "Tủ thuốc",
+		Size = Vector3.new(3, 5, 1.4),
+		Color = Color3.fromRGB(240, 240, 240),
+		Loot = {
+			{ Item = "Bandage", Chance = 0.8, Min = 1, Max = 3 },
+			{ Item = "Water", Chance = 0.4, Min = 1, Max = 2 },
+		},
+	},
+	Toolbox = {
+		Name = "Hộp đồ nghề",
+		Size = Vector3.new(2.6, 1.4, 1.4),
+		Color = Color3.fromRGB(190, 40, 40),
+		Loot = {
+			{ Item = "Scrap", Chance = 0.8, Min = 2, Max = 5 },
+			{ Item = "Fuel", Chance = 0.5, Min = 1, Max = 2 },
+			{ Item = "FireAxe", Chance = 0.08, Min = 1, Max = 1 },
+		},
+	},
+} :: { [string]: Container }
+Config.OPEN_TIME = 1 -- giây giữ E để cạy mở
+
+-- ===== Đồ đập được (lấy vật liệu) =====
+export type Breakable = { Name: string, Size: Vector3, Color: Color3, Material: Enum.Material, Hits: number, Drop: string, Min: number, Max: number, FuelChance: number? }
+Config.Breakables = {
+	Table = { Name = "Bàn", Size = Vector3.new(5, 2.8, 3), Color = Color3.fromRGB(130, 90, 55), Material = Enum.Material.Wood, Hits = 3, Drop = "Wood", Min = 2, Max = 4 },
+	Chair = { Name = "Ghế", Size = Vector3.new(2, 3.4, 2), Color = Color3.fromRGB(110, 75, 45), Material = Enum.Material.Wood, Hits = 2, Drop = "Wood", Min = 1, Max = 2 },
+	Crate = { Name = "Thùng gỗ", Size = Vector3.new(3, 3, 3), Color = Color3.fromRGB(150, 110, 60), Material = Enum.Material.WoodPlanks, Hits = 2, Drop = "Wood", Min = 2, Max = 3 },
+	Barrel = { Name = "Thùng sắt", Size = Vector3.new(2.4, 3.4, 2.4), Color = Color3.fromRGB(80, 90, 100), Material = Enum.Material.CorrodedMetal, Hits = 3, Drop = "Scrap", Min = 1, Max = 3, FuelChance = 0.2 },
+	Car = { Name = "Xe hỏng", Size = Vector3.new(6, 4, 11), Color = Color3.fromRGB(120, 40, 40), Material = Enum.Material.CorrodedMetal, Hits = 6, Drop = "Scrap", Min = 4, Max = 7, FuelChance = 0.4 },
+} :: { [string]: Breakable }
+
+-- ===== Vật phẩm =====
+Config.ITEMS = { "Food", "Water", "Bandage", "Ammo", "Wood", "Scrap", "Fuel" }
+Config.ITEM_NAMES = {
+	Food = "Đồ ăn",
+	Water = "Nước",
+	Bandage = "Băng gạc",
+	Ammo = "Đạn",
+	Wood = "Gỗ",
+	Scrap = "Sắt vụn",
+	Fuel = "Xăng",
+}
+Config.ITEM_ICONS = { Food = "🥫", Water = "💧", Bandage = "🩹", Ammo = "🔫", Wood = "🪵", Scrap = "⚙", Fuel = "⛽" }
+Config.START_ITEMS = { Food = 1, Water = 1 }
 
 -- ===== Sinh tồn =====
 Config.HUNGER_MAX = 100
-Config.HUNGER_DECAY = 0.35 -- mỗi giây (đầy -> đói lả mất ~5 phút)
-Config.STARVE_DAMAGE = 3 -- mất máu mỗi giây khi đói lả
-Config.FOOD_HUNGER = 35 -- ăn 1 quả hồi ngần này độ no
-Config.FOOD_HEAL = 10
+Config.HUNGER_DECAY = 0.3
+Config.THIRST_MAX = 100
+Config.THIRST_DECAY = 0.45
+Config.STARVE_DAMAGE = 3 -- mỗi giây khi đói lả hoặc khát khô
+Config.FOOD_HUNGER = 40
+Config.WATER_THIRST = 45
+Config.BANDAGE_HEAL = 50
 
--- ===== Quái đêm =====
-Config.NIGHT_BASE_CREATURES = 6
+-- ===== Căn cứ =====
+-- Đèn pha chạy bằng máy phát điện. Zombie sợ ánh sáng: không thấy người đứng trong vùng sáng,
+-- bước vào thì bị đốt. Máy phát ăn xăng liên tục — đi lùng xăng trong gara, xe hỏng!
+Config.BASE_POSITION = Vector3.new(0, 0, 0)
+Config.GENERATOR_OFFSET = Vector3.new(6, 0, -6)
+Config.BENCH_OFFSET = Vector3.new(-6, 0, -6)
+Config.FUEL_START = 80
+Config.FUEL_PER_CAN = 30
+Config.FUEL_DECAY_DAY = 0.1
+Config.FUEL_DECAY_NIGHT = 0.4
+Config.LIGHT_MAX_FUEL = { 100, 140, 190, 250 } -- theo cấp đèn
+Config.LIGHT_RADIUS = { 24, 32, 42, 54 } -- tối đa 60
+Config.LIGHT_MIN_RATIO = 0.5
+Config.LIGHT_BURN_DPS = 25
+Config.FENCE_HALF = 25 -- rào quanh căn cứ (nửa cạnh hình vuông)
+Config.FENCE_HEIGHT = { 7, 10 }
+Config.FENCE_GATE = { 9, 7 }
+Config.TURRET_RANGE = { 45, 55, 65 }
+Config.TURRET_DAMAGE = { 15, 22, 30 }
+Config.TURRET_DELAY = { 0.8, 0.55, 0.35 }
+
+-- ===== Zombie =====
+Config.DAY_ZOMBIES_BASE = 5 -- zombie lang thang ban ngày
+Config.DAY_ZOMBIES_PER_DAY = 1
+Config.DAY_AGGRO_RANGE = 55 -- ban ngày zombie chỉ đuổi khi bạn tới gần
+Config.NIGHT_BASE_CREATURES = 8
 Config.CREATURES_PER_NIGHT = 3
-Config.SPAWN_WINDOW = 0.7 -- quái ra rải rác trong 70% đầu của đêm
-Config.MAX_ALIVE = 30
-Config.DEFAULT_SPAWN_DISTANCE = 215 -- điểm sinh quái tự tạo ở rìa rừng
+Config.SPAWN_WINDOW = 0.7
+Config.MAX_ALIVE = 35
 
 Config.ZOMBIE_BASE_HEALTH = 60
 Config.ZOMBIE_HEALTH_PER_WAVE = 12 -- mỗi đêm
@@ -72,8 +241,7 @@ Config.PATH_RECOMPUTE = 1.5
 Config.PATH_DIRECT_DISTANCE = 12
 Config.PATH_MAX_CONCURRENT = 6
 
--- Kẻ Rình Rập: quái trùm mỗi 5 đêm
-Config.BOSS_NAME = "KẺ RÌNH RẬP"
+Config.BOSS_NAME = "GÃ KHỔNG LỒ"
 Config.BOSS_EVERY = 5
 Config.BOSS_BASE_HEALTH = 1500
 Config.BOSS_HEALTH_PER_BOSS = 1000
@@ -82,21 +250,24 @@ Config.BOSS_DAMAGE = 35
 Config.BOSS_ATTACK_RANGE = 8
 Config.BOSS_SCALE = 2
 
--- ===== Rìu (cận chiến + chặt cây/đập đá) =====
+-- ===== Vũ khí cận chiến =====
 export type Melee = {
 	Name: string,
 	Damage: number,
-	Harvest: number, -- gỗ/đá mỗi nhát
+	Smash: number, -- số "nhát" tính lên đồ đập được mỗi cú
 	SwingDelay: number,
 	Range: number,
 	Color: Color3,
+	Length: number,
 }
+Config.MELEE_ORDER = { "Crowbar", "Bat", "FireAxe" }
 Config.Melee = {
-	Axe = { Name = "Rìu", Damage = 20, Harvest = 1, SwingDelay = 0.55, Range = 9, Color = Color3.fromRGB(150, 110, 70) },
-	StoneAxe = { Name = "Rìu đá", Damage = 35, Harvest = 2, SwingDelay = 0.45, Range = 9, Color = Color3.fromRGB(120, 120, 125) },
+	Crowbar = { Name = "Xà beng", Damage = 18, Smash = 1, SwingDelay = 0.55, Range = 8, Color = Color3.fromRGB(160, 40, 40), Length = 3 },
+	Bat = { Name = "Gậy bóng chày", Damage = 30, Smash = 1, SwingDelay = 0.6, Range = 8, Color = Color3.fromRGB(190, 150, 100), Length = 3.4 },
+	FireAxe = { Name = "Rìu cứu hỏa", Damage = 45, Smash = 2, SwingDelay = 0.65, Range = 9, Color = Color3.fromRGB(200, 30, 30), Length = 3.6 },
 } :: { [string]: Melee }
 
--- ===== Súng (chế tạo ở bàn) =====
+-- ===== Súng (chỉ tìm được trong nhà) =====
 export type Weapon = {
 	Name: string,
 	Damage: number,
@@ -111,90 +282,88 @@ export type Weapon = {
 }
 Config.WEAPON_ORDER = { "Pistol", "Shotgun", "Rifle" }
 Config.Weapons = {
-	Pistol = {
-		Name = "Súng lục",
-		Damage = 25,
-		FireDelay = 0.25,
-		Pellets = 1,
-		Spread = 0.5,
-		MagSize = 12,
-		ReloadTime = 1.2,
-		Range = 300,
-		Color = Color3.fromRGB(40, 40, 45),
-		Length = 1.6,
-	},
-	Shotgun = {
-		Name = "Shotgun",
-		Damage = 14,
-		FireDelay = 0.85,
-		Pellets = 7,
-		Spread = 7,
-		MagSize = 6,
-		ReloadTime = 2,
-		Range = 120,
-		Color = Color3.fromRGB(110, 70, 40),
-		Length = 2.6,
-	},
-	Rifle = {
-		Name = "Súng trường",
-		Damage = 20,
-		FireDelay = 0.1,
-		Pellets = 1,
-		Spread = 1.5,
-		MagSize = 30,
-		ReloadTime = 1.8,
-		Range = 350,
-		Color = Color3.fromRGB(60, 75, 55),
-		Length = 3,
-	},
+	Pistol = { Name = "Súng lục", Damage = 25, FireDelay = 0.25, Pellets = 1, Spread = 0.5, MagSize = 12, ReloadTime = 1.2, Range = 300, Color = Color3.fromRGB(40, 40, 45), Length = 1.6 },
+	Shotgun = { Name = "Shotgun", Damage = 14, FireDelay = 0.85, Pellets = 7, Spread = 7, MagSize = 6, ReloadTime = 2, Range = 120, Color = Color3.fromRGB(110, 70, 40), Length = 2.6 },
+	Rifle = { Name = "Súng trường", Damage = 20, FireDelay = 0.1, Pellets = 1, Spread = 1.5, MagSize = 30, ReloadTime = 1.8, Range = 350, Color = Color3.fromRGB(60, 75, 55), Length = 3 },
 } :: { [string]: Weapon }
 Config.HEADSHOT_MULTIPLIER = 2
+Config.DUPLICATE_WEAPON_AMMO = 12 -- nhặt được súng đã có thì đổi thành đạn
 
--- ===== Chế tạo =====
-export type Cost = { Wood: number?, Stone: number?, Food: number? }
-export type Recipe = { Title: string, Desc: string, Kind: string, Cost: Cost? }
-
+-- ===== Bàn chế tạo & nâng cấp căn cứ =====
+export type Cost = { [string]: number }
+export type Recipe = { Title: string, Desc: string, Kind: string, Cost: Cost?, Levels: { Cost }? }
 Config.CRAFT_RANGE = 16
-Config.RECIPE_ORDER = { "StoneAxe", "Bandage", "Pistol", "FireUpgrade", "Shotgun", "Rifle" }
+Config.RECIPE_ORDER = { "Light", "Fence", "Turret", "Bandage", "Ammo" }
 Config.Recipes = {
-	StoneAxe = { Title = "Rìu đá", Desc = "Chặt x2, đánh đau hơn", Kind = "Melee", Cost = { Wood = 15, Stone = 8 } },
-	Bandage = { Title = "Băng gạc", Desc = "Hồi đầy máu", Kind = "Heal", Cost = { Wood = 4, Food = 2 } },
-	Pistol = { Title = "Súng lục", Desc = "12 viên/băng", Kind = "Weapon", Cost = { Wood = 20, Stone = 25 } },
-	FireUpgrade = { Title = "Nâng cấp lửa trại", Desc = "Vùng sáng to hơn, chứa nhiều củi hơn", Kind = "Fire" },
-	Shotgun = { Title = "Shotgun", Desc = "7 viên/phát, tầm gần", Kind = "Weapon", Cost = { Wood = 45, Stone = 60 } },
-	Rifle = { Title = "Súng trường", Desc = "Bắn liên thanh", Kind = "Weapon", Cost = { Wood = 70, Stone = 100 } },
+	Light = {
+		Title = "Đèn pha",
+		Desc = "Vùng sáng to hơn, máy phát chứa nhiều xăng hơn",
+		Kind = "Light",
+		Levels = { { Wood = 20, Scrap = 15 }, { Wood = 40, Scrap = 30 }, { Wood = 70, Scrap = 55 } },
+	},
+	Fence = {
+		Title = "Rào chắn",
+		Desc = "Rào quanh căn cứ, zombie phải đi qua cổng",
+		Kind = "Fence",
+		Levels = { { Wood = 40, Scrap = 10 }, { Wood = 30, Scrap = 50 } },
+	},
+	Turret = {
+		Title = "Súng máy tự động",
+		Desc = "Tự bắn zombie tới gần căn cứ",
+		Kind = "Turret",
+		Levels = { { Scrap = 40, Wood = 10 }, { Scrap = 70 }, { Scrap = 110 } },
+	},
+	Bandage = { Title = "Băng gạc", Desc = "Chế 1 băng gạc", Kind = "Item", Cost = { Wood = 2, Scrap = 1 } },
+	Ammo = { Title = "Đạn tự chế", Desc = "Chế 10 viên đạn", Kind = "Item", Cost = { Scrap = 4 } },
 } :: { [string]: Recipe }
-
-Config.RESOURCES = { "Wood", "Stone", "Food" }
-Config.RESOURCE_NAMES = { Wood = "Gỗ", Stone = "Đá", Food = "Quả" }
-Config.RESOURCE_ICONS = { Wood = "🪵", Stone = "🪨", Food = "🫐" }
+Config.RECIPE_GIVES = { Bandage = { Bandage = 1 }, Ammo = { Ammo = 10 } }
 
 -- ===== Helpers =====
-function Config.getFireDelay(weaponId: string): number
-	return Config.Weapons[weaponId].FireDelay
-end
-
 function Config.isBossNight(night: number): boolean
 	return night > 0 and night % Config.BOSS_EVERY == 0
 end
 
-function Config.getRecipeCost(recipeId: string, fireLevel: number): Cost?
-	if recipeId == "FireUpgrade" then
-		return Config.FIRE_UPGRADES[fireLevel] -- nil when already max level
-	end
+-- Cost of the next level of an upgrade (nil = maxed), or the fixed cost of an item recipe
+function Config.getRecipeCost(recipeId: string, currentLevel: number): Cost?
 	local recipe = Config.Recipes[recipeId]
-	return recipe and recipe.Cost
+	if not recipe then
+		return nil
+	end
+	if recipe.Levels then
+		return recipe.Levels[currentLevel + (if recipe.Kind == "Light" then 0 else 1)]
+	end
+	return recipe.Cost
+end
+
+-- Light starts at level 1; fence and turret start at level 0
+function Config.getMaxLevel(recipeId: string): number
+	local recipe = Config.Recipes[recipeId]
+	local n = if recipe and recipe.Levels then #recipe.Levels else 0
+	return if recipeId == "Light" then n + 1 else n
 end
 
 function Config.formatCost(cost: Cost): string
 	local parts = {}
-	for _, res in ipairs(Config.RESOURCES) do
-		local n = (cost :: any)[res]
+	for _, item in ipairs(Config.ITEMS) do
+		local n = cost[item]
 		if n and n > 0 then
-			table.insert(parts, n .. " " .. Config.RESOURCE_ICONS[res])
+			table.insert(parts, n .. " " .. Config.ITEM_ICONS[item])
 		end
 	end
 	return table.concat(parts, "  ")
+end
+
+function Config.isWeaponItem(item: string): boolean
+	return Config.Melee[item] ~= nil or Config.Weapons[item] ~= nil
+end
+
+function Config.itemDisplayName(item: string): string
+	if Config.Melee[item] then
+		return Config.Melee[item].Name
+	elseif Config.Weapons[item] then
+		return Config.Weapons[item].Name
+	end
+	return (Config.ITEM_ICONS[item] or "") .. " " .. (Config.ITEM_NAMES[item] or item)
 end
 
 return Config

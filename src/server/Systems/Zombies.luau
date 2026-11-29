@@ -1,7 +1,8 @@
 --!strict
--- Zombies: the night creatures. Building/spawning them (+ the boss), and the shared AI loop:
--- direct chase when in sight, PathfindingService around trees otherwise. Creatures fear the
--- campfire: they ignore players standing in its light and burn if they step into it.
+-- Zombies: building/spawning zombies (+ the boss) and the shared AI loop:
+-- direct chase when in sight, PathfindingService through streets and doorways otherwise.
+-- Zombies fear the base floodlight: they ignore players standing in it and burn if they enter.
+-- By day a few wander the streets and only chase players who come close.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -11,7 +12,8 @@ local PathfindingService = game:GetService("PathfindingService")
 
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local PlayerData = require(script.Parent:WaitForChild("PlayerData"))
-local World = require(script.Parent:WaitForChild("World"))
+local City = require(script.Parent:WaitForChild("City"))
+local Base = require(script.Parent:WaitForChild("Base"))
 
 local Zombies = {}
 
@@ -26,10 +28,10 @@ local spawnsFolder = workspace:FindFirstChild("ZombieSpawns")
 if not spawnsFolder then
 	local newFolder = Instance.new("Folder")
 	newFolder.Name = "ZombieSpawns"
-	local d = Config.DEFAULT_SPAWN_DISTANCE
+	local d = City.EXTENT + 8
 	for i = 0, 7 do
 		local a = i / 8 * math.pi * 2
-		local offset = World.CAMP + Vector3.new(math.cos(a) * d, 0, math.sin(a) * d)
+		local offset = Base.CENTER + Vector3.new(math.cos(a) * d, 0, math.sin(a) * d)
 		local p = Instance.new("Part")
 		p.Name = "Spawn"
 		p.Anchored = true
@@ -141,12 +143,22 @@ end
 -- =====================================================================
 -- SPAWNING
 -- =====================================================================
-function Zombies.spawn(night: number, isBoss: boolean)
-	local spawns = spawnsFolder:GetChildren()
-	if #spawns == 0 then
-		return
+function Zombies.spawn(night: number, isBoss: boolean, at: Vector3?)
+	local spawnPos: Vector3
+	if at then
+		spawnPos = at
+	else
+		local spawns = {}
+		for _, child in ipairs(spawnsFolder:GetChildren()) do
+			if child:IsA("BasePart") then
+				table.insert(spawns, child)
+			end
+		end
+		if #spawns == 0 then
+			return
+		end
+		spawnPos = spawns[math.random(#spawns)].Position
 	end
-	local spawnPart = spawns[math.random(#spawns)] :: BasePart
 
 	local zombie = (if isBoss then bossTemplate else zombieTemplate):Clone()
 	local hum = zombie:FindFirstChildOfClass("Humanoid") :: Humanoid
@@ -180,7 +192,7 @@ function Zombies.spawn(night: number, isBoss: boolean)
 	zombie:SetAttribute("AttackRange", range)
 
 	local offset = Vector3.new(math.random(-8, 8), if isBoss then 8 else 4, math.random(-8, 8))
-	zombie:PivotTo(CFrame.new(spawnPart.Position + offset))
+	zombie:PivotTo(CFrame.new(spawnPos + offset))
 	zombie.Parent = folder
 
 	local root = zombie:FindFirstChild("HumanoidRootPart")
@@ -255,6 +267,7 @@ type PathState = {
 local paths: { [Model]: PathState } = setmetatable({}, { __mode = "k" }) :: any
 local lastAttack: { [Model]: number } = setmetatable({}, { __mode = "k" }) :: any
 local activeComputes = 0
+local nextWander: { [Model]: number } = setmetatable({}, { __mode = "k" }) :: any
 
 local losParams = RaycastParams.new()
 losParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -336,7 +349,7 @@ local function tick()
 		local char = p.Character
 		local root = char and char:FindFirstChild("HumanoidRootPart")
 		-- players inside the campfire light are invisible to creatures
-		if hum and char and root and root:IsA("BasePart") and not World.isInFireLight(root.Position) then
+		if hum and char and root and root:IsA("BasePart") and not Base.isInLight(root.Position) then
 			table.insert(targets, { hum = hum, root = root, char = char })
 		end
 	end
@@ -355,10 +368,14 @@ local function tick()
 					best, bestDist = t, d
 				end
 			end
-			if World.isInFireLight(zRoot.Position) then
+			local isDay = workspace:GetAttribute("State") == "Day"
+			if best and isDay and bestDist > Config.DAY_AGGRO_RANGE then
+				best = nil -- by day they only notice you up close
+			end
+			if Base.isInLight(zRoot.Position) then
 				-- stepped into the light: burn and back off
-				zHum:TakeDamage(Config.FIRE_BURN_DPS * Config.AI_TICK)
-				local away = Vector3.new(zRoot.Position.X - World.CAMP.X, 0, zRoot.Position.Z - World.CAMP.Z)
+				zHum:TakeDamage(Config.LIGHT_BURN_DPS * Config.AI_TICK)
+				local away = Vector3.new(zRoot.Position.X - Base.CENTER.X, 0, zRoot.Position.Z - Base.CENTER.Z)
 				if away.Magnitude < 0.1 then
 					away = Vector3.new(1, 0, 0)
 				end
@@ -370,6 +387,16 @@ local function tick()
 					lastAttack[zombie] = now
 					best.hum:TakeDamage((zombie:GetAttribute("Damage") or Config.ZOMBIE_DAMAGE) :: number)
 				end
+			elseif isDay then
+				-- shamble around aimlessly
+				if now >= (nextWander[zombie] or 0) then
+					nextWander[zombie] = now + math.random(4, 9)
+					zHum:MoveTo(zRoot.Position + Vector3.new(math.random(-25, 25), 0, math.random(-25, 25)))
+				end
+			else
+				-- night, everyone is in the light: crowd around its edge
+				paths[zombie] = nil
+				zHum:MoveTo(Base.CENTER)
 			end
 		end
 	end
