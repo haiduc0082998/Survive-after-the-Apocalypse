@@ -1,6 +1,7 @@
 --!strict
--- Zombies: building/spawning zombies + bosses and the shared AI loop
--- (direct chase when in sight, PathfindingService around obstacles otherwise).
+-- Zombies: the night creatures. Building/spawning them (+ the boss), and the shared AI loop:
+-- direct chase when in sight, PathfindingService around trees otherwise. Creatures fear the
+-- campfire: they ignore players standing in its light and burn if they step into it.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -10,6 +11,7 @@ local PathfindingService = game:GetService("PathfindingService")
 
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local PlayerData = require(script.Parent:WaitForChild("PlayerData"))
+local World = require(script.Parent:WaitForChild("World"))
 
 local Zombies = {}
 
@@ -25,9 +27,9 @@ if not spawnsFolder then
 	local newFolder = Instance.new("Folder")
 	newFolder.Name = "ZombieSpawns"
 	local d = Config.DEFAULT_SPAWN_DISTANCE
-	for _, offset in
-		ipairs({ Vector3.new(d, 0, 0), Vector3.new(-d, 0, 0), Vector3.new(0, 0, d), Vector3.new(0, 0, -d) })
-	do
+	for i = 0, 7 do
+		local a = i / 8 * math.pi * 2
+		local offset = World.CAMP + Vector3.new(math.cos(a) * d, 0, math.sin(a) * d)
 		local p = Instance.new("Part")
 		p.Name = "Spawn"
 		p.Anchored = true
@@ -100,11 +102,11 @@ local function buildRig(skin: Color3, shirt: Color3, pants: Color3): Model
 end
 
 local zombieTemplate = buildRig(Color3.fromRGB(110, 150, 80), Color3.fromRGB(80, 60, 45), Color3.fromRGB(45, 45, 60))
-zombieTemplate.Name = "Zombie"
+zombieTemplate.Name = "Xác sống"
 zombieTemplate.Parent = ServerStorage
 
 local bossTemplate = buildRig(Color3.fromRGB(140, 60, 60), Color3.fromRGB(40, 20, 20), Color3.fromRGB(30, 30, 30))
-bossTemplate.Name = "BOSS"
+bossTemplate.Name = Config.BOSS_NAME
 pcall(function()
 	bossTemplate:ScaleTo(Config.BOSS_SCALE)
 end)
@@ -139,7 +141,7 @@ end
 -- =====================================================================
 -- SPAWNING
 -- =====================================================================
-function Zombies.spawn(wave: number, isBoss: boolean)
+function Zombies.spawn(night: number, isBoss: boolean)
 	local spawns = spawnsFolder:GetChildren()
 	if #spawns == 0 then
 		return
@@ -151,21 +153,21 @@ function Zombies.spawn(wave: number, isBoss: boolean)
 
 	local hp, speed, damage, range
 	if isBoss then
-		local bossNumber = math.max(1, math.floor(wave / Config.BOSS_EVERY))
+		local bossNumber = math.max(1, math.floor(night / Config.BOSS_EVERY))
 		hp = Config.BOSS_BASE_HEALTH + (bossNumber - 1) * Config.BOSS_HEALTH_PER_BOSS
 		speed = Config.BOSS_SPEED
 		damage = Config.BOSS_DAMAGE
 		range = Config.BOSS_ATTACK_RANGE
 	else
-		hp = Config.ZOMBIE_BASE_HEALTH + (wave - 1) * Config.ZOMBIE_HEALTH_PER_WAVE
+		hp = Config.ZOMBIE_BASE_HEALTH + (night - 1) * Config.ZOMBIE_HEALTH_PER_WAVE
 		speed = math.min(
-			Config.ZOMBIE_BASE_SPEED + (wave - 1) * Config.ZOMBIE_SPEED_PER_WAVE,
+			Config.ZOMBIE_BASE_SPEED + (night - 1) * Config.ZOMBIE_SPEED_PER_WAVE,
 			Config.ZOMBIE_MAX_SPEED
 		)
 		damage = Config.ZOMBIE_DAMAGE
 		range = Config.ZOMBIE_ATTACK_RANGE
-		if wave >= 3 and math.random() < Config.RUNNER_CHANCE then
-			zombie.Name = "Zombie chạy" -- faster but weaker
+		if night >= 3 and math.random() < Config.RUNNER_CHANCE then
+			zombie.Name = "Xác sống chạy" -- faster but weaker
 			hp = math.floor(hp * 0.6)
 			speed += 6
 		end
@@ -215,6 +217,21 @@ function Zombies.countAlive(): number
 		end
 	end
 	return n
+end
+
+-- Dawn: every creature burns away
+function Zombies.burnAll()
+	for _, z in ipairs(folder:GetChildren()) do
+		local hum = z:FindFirstChildOfClass("Humanoid")
+		local rootPart = z:FindFirstChild("HumanoidRootPart")
+		if hum and hum.Health > 0 then
+			if rootPart then
+				Instance.new("Fire").Parent = rootPart
+			end
+			z:SetAttribute("Dead", true) -- no kill credit
+			hum.Health = 0
+		end
+	end
 end
 
 function Zombies.clear()
@@ -318,7 +335,8 @@ local function tick()
 		local hum = PlayerData.getAliveHumanoid(p)
 		local char = p.Character
 		local root = char and char:FindFirstChild("HumanoidRootPart")
-		if hum and char and root and root:IsA("BasePart") then
+		-- players inside the campfire light are invisible to creatures
+		if hum and char and root and root:IsA("BasePart") and not World.isInFireLight(root.Position) then
 			table.insert(targets, { hum = hum, root = root, char = char })
 		end
 	end
@@ -337,7 +355,15 @@ local function tick()
 					best, bestDist = t, d
 				end
 			end
-			if best then
+			if World.isInFireLight(zRoot.Position) then
+				-- stepped into the light: burn and back off
+				zHum:TakeDamage(Config.FIRE_BURN_DPS * Config.AI_TICK)
+				local away = Vector3.new(zRoot.Position.X - World.CAMP.X, 0, zRoot.Position.Z - World.CAMP.Z)
+				if away.Magnitude < 0.1 then
+					away = Vector3.new(1, 0, 0)
+				end
+				zHum:MoveTo(zRoot.Position + away.Unit * 20)
+			elseif best then
 				moveZombie(zombie, zHum, zRoot, best.char, best.root.Position, bestDist, now)
 				local range = (zombie:GetAttribute("AttackRange") or Config.ZOMBIE_ATTACK_RANGE) :: number
 				if bestDist <= range and now - (lastAttack[zombie] or 0) >= Config.ZOMBIE_ATTACK_COOLDOWN then

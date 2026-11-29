@@ -64,17 +64,8 @@ workspace = item(
     "Workspace",
     "Workspace",
     [
-        part("Part", "Baseplate", (512, 16, 512), (0, -8, 0), (70, 80, 60)),
+        part("Part", "Baseplate", (600, 16, 600), (0, -8, 0), (60, 80, 45)),
         part("SpawnLocation", "SpawnLocation", (12, 1, 12), (0, 0.5, 0), (90, 90, 95)),
-        # Barricades so zombies have to path around them
-        part("Part", "Barricade", (30, 8, 2), (0, 4, 35), (110, 95, 75)),
-        part("Part", "Barricade", (30, 8, 2), (0, 4, -35), (110, 95, 75)),
-        part("Part", "Barricade", (2, 8, 30), (35, 4, 0), (110, 95, 75)),
-        part("Part", "Barricade", (2, 8, 30), (-35, 4, 0), (110, 95, 75)),
-        part("Part", "Crate", (6, 6, 6), (20, 3, 20), (120, 85, 50)),
-        part("Part", "Crate", (6, 6, 6), (-20, 3, -20), (120, 85, 50)),
-        part("Part", "Crate", (6, 6, 6), (-22, 3, 18), (120, 85, 50)),
-        part("Part", "Crate", (6, 6, 6), (22, 3, -18), (120, 85, 50)),
     ],
 )
 replicated = item("ReplicatedStorage", "ReplicatedStorage", [item("Folder", "Shared", folder_children(src / "shared"))])

@@ -1,6 +1,7 @@
 --!strict
--- Combat: weapons (tools), server-authoritative shooting, ammo/reload, and the shop.
--- The client only says "I fired toward this point"; everything else is decided here.
+-- Combat: tools (axes + guns), server-authoritative shooting and swinging, ammo/reload,
+-- gathering with the axe, eating, and crafting at the bench.
+-- The client only says "I swung" / "I fired toward this point"; everything else is decided here.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -8,13 +9,14 @@ local Debris = game:GetService("Debris")
 
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local PlayerData = require(script.Parent:WaitForChild("PlayerData"))
+local World = require(script.Parent:WaitForChild("World"))
 local Zombies = require(script.Parent:WaitForChild("Zombies"))
 
 local Combat = {}
 
 -- ===== Remotes (created at require time so clients can WaitForChild them) =====
 local remotes = Instance.new("Folder")
-remotes.Name = "ZombieRemotes"
+remotes.Name = "ForestRemotes"
 
 local function remote(className: string, name: string): any
 	local r = Instance.new(className)
@@ -25,60 +27,91 @@ end
 
 local shootEvent = remote("RemoteEvent", "Shoot") :: RemoteEvent
 local reloadEvent = remote("RemoteEvent", "Reload") :: RemoteEvent
-local shopFunction = remote("RemoteFunction", "Shop") :: RemoteFunction
+local swingEvent = remote("RemoteEvent", "Swing") :: RemoteEvent
+local eatEvent = remote("RemoteEvent", "Eat") :: RemoteEvent
+local craftFunction = remote("RemoteFunction", "Craft") :: RemoteFunction
 local hitEvent = remote("RemoteEvent", "Hit") :: RemoteEvent
+local notifyEvent = remote("RemoteEvent", "Notify") :: RemoteEvent
 remotes.Parent = ReplicatedStorage
 
+local function notify(player: Player, message: string, good: boolean)
+	notifyEvent:FireClient(player, message, good)
+end
+
 -- =====================================================================
--- WEAPON TOOLS
+-- TOOLS
 -- =====================================================================
-local function makeWeaponTool(weaponId: string): Tool
-	local weapon = Config.Weapons[weaponId]
+local function weld(a: BasePart, b: BasePart)
+	local w = Instance.new("WeldConstraint")
+	w.Part0 = a
+	w.Part1 = b
+	w.Parent = a
+end
+
+local function basePart(name: string, size: Vector3, color: Color3, parent: Instance): Part
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Size = size
+	p.Color = color
+	p.CanCollide = false
+	p.Massless = true
+	p.Parent = parent
+	return p
+end
+
+local function makeAxeTool(id: string): Tool
+	local melee = Config.Melee[id]
+	local tool = Instance.new("Tool")
+	tool.Name = melee.Name
+	tool.ToolTip = "Click để chặt cây, đập đá, đánh quái"
+	tool.CanBeDropped = false
+	tool:SetAttribute("MeleeId", id)
+	-- default grip keeps a Y-long handle upright; shift it so the hand is near the bottom
+	tool.Grip = CFrame.new(0, -1.1, 0)
+
+	local handle = basePart("Handle", Vector3.new(0.35, 3.2, 0.35), Color3.fromRGB(110, 80, 50), tool)
+	handle.Material = Enum.Material.Wood
+	local blade = basePart("Blade", Vector3.new(0.25, 1, 1.4), melee.Color, tool)
+	blade.Material = if id == "StoneAxe" then Enum.Material.Slate else Enum.Material.Metal
+	blade.CFrame = handle.CFrame * CFrame.new(0, 1.2, 0.6)
+	weld(handle, blade)
+	return tool
+end
+
+local function makeGunTool(id: string): Tool
+	local weapon = Config.Weapons[id]
 	local tool = Instance.new("Tool")
 	tool.Name = weapon.Name
 	tool.ToolTip = "Giữ chuột trái để bắn · R để nạp đạn"
 	tool.CanBeDropped = false
-	tool:SetAttribute("WeaponId", weaponId)
+	tool:SetAttribute("WeaponId", id)
 	tool:SetAttribute("Ammo", weapon.MagSize)
 	tool:SetAttribute("MaxAmmo", weapon.MagSize)
 	tool:SetAttribute("Reloading", false)
 
-	local handle = Instance.new("Part")
-	handle.Name = "Handle"
-	handle.Size = Vector3.new(0.4, 0.8, weapon.Length)
-	handle.Color = weapon.Color
+	local handle = basePart("Handle", Vector3.new(0.4, 0.8, weapon.Length), weapon.Color, tool)
 	handle.Material = Enum.Material.Metal
-	handle.CanCollide = false
-	handle.Massless = true
-	handle.Parent = tool
-
-	local barrel = Instance.new("Part")
-	barrel.Name = "Barrel"
-	barrel.Size = Vector3.new(0.25, 0.25, 0.8)
-	barrel.Color = Color3.fromRGB(20, 20, 20)
-	barrel.CanCollide = false
-	barrel.Massless = true
+	local barrel = basePart("Barrel", Vector3.new(0.25, 0.25, 0.8), Color3.fromRGB(20, 20, 20), tool)
 	barrel.CFrame = handle.CFrame * CFrame.new(0, 0.2, -weapon.Length / 2 - 0.3)
-	barrel.Parent = tool
-	local weld = Instance.new("WeldConstraint")
-	weld.Part0 = handle
-	weld.Part1 = barrel
-	weld.Parent = handle
-
+	weld(handle, barrel)
 	return tool
 end
 
-local function hasTool(player: Player, weaponId: string): boolean
+local function findTool(player: Player, attr: string, id: string): Tool?
 	for _, container in ipairs({ player.Character, player:FindFirstChildOfClass("Backpack") }) do
 		if container then
 			for _, child in ipairs(container:GetChildren()) do
-				if child:IsA("Tool") and child:GetAttribute("WeaponId") == weaponId then
-					return true
+				if child:IsA("Tool") and child:GetAttribute(attr) == id then
+					return child
 				end
 			end
 		end
 	end
-	return false
+	return nil
+end
+
+local function bestAxe(data: PlayerData.Data): string
+	return if data.Owned.StoneAxe then "StoneAxe" else "Axe"
 end
 
 local function giveLoadout(player: Player, char: Model)
@@ -86,19 +119,104 @@ local function giveLoadout(player: Player, char: Model)
 	if not data then
 		return
 	end
+	local axeId = bestAxe(data)
+	if not findTool(player, "MeleeId", axeId) then
+		makeAxeTool(axeId).Parent = char -- axe straight into the hand
+	end
 	local backpack = player:WaitForChild("Backpack", 5)
-	local first = true
-	for _, id in ipairs(Config.WEAPON_ORDER) do
-		if data.Owned[id] and not hasTool(player, id) then
-			-- first weapon goes straight into the hand, the rest into the backpack
-			makeWeaponTool(id).Parent = if first then char else backpack
+	if backpack then
+		for _, id in ipairs(Config.WEAPON_ORDER) do
+			if data.Owned[id] and not findTool(player, "WeaponId", id) then
+				makeGunTool(id).Parent = backpack
+			end
 		end
-		first = false
+	end
+end
+
+local function getEquipped(player: Player, attr: string): (Tool?, string?)
+	local char = player.Character
+	local tool = char and char:FindFirstChildOfClass("Tool")
+	if not tool then
+		return nil, nil
+	end
+	local id = tool:GetAttribute(attr)
+	if typeof(id) ~= "string" then
+		return nil, nil
+	end
+	return tool, id
+end
+
+local function creditKill(player: Player, model: Model, hum: Humanoid)
+	if hum.Health <= 0 and not model:GetAttribute("Dead") then
+		model:SetAttribute("Dead", true)
+		PlayerData.addKill(player)
+		return true
+	end
+	return false
+end
+
+-- =====================================================================
+-- AXE: hit a creature in front, otherwise chop/mine the nearest tree/rock
+-- =====================================================================
+local function onSwing(player: Player)
+	local data = PlayerData.get(player)
+	local root = PlayerData.getRoot(player)
+	if not data or not root or not PlayerData.getAliveHumanoid(player) then
+		return
+	end
+	local tool, meleeId = getEquipped(player, "MeleeId")
+	local melee = meleeId and Config.Melee[meleeId]
+	if not tool or not meleeId or not melee or not data.Owned[meleeId] then
+		return
+	end
+	local now = os.clock()
+	if now - data.LastSwing < melee.SwingDelay * 0.8 then
+		return
+	end
+	data.LastSwing = now
+
+	-- play the default tool slash animation
+	local anim = Instance.new("StringValue")
+	anim.Name = "toolanim"
+	anim.Value = "Slash"
+	anim.Parent = tool
+	Debris:AddItem(anim, 1)
+
+	-- 1) creatures in front of the player
+	local look = root.CFrame.LookVector
+	local bestModel: Model? = nil
+	local bestHum: Humanoid? = nil
+	local bestDist = melee.Range
+	for _, child in ipairs(Zombies.folder:GetChildren()) do
+		local hum = child:FindFirstChildOfClass("Humanoid")
+		local zRoot = child:FindFirstChild("HumanoidRootPart")
+		if child:IsA("Model") and hum and hum.Health > 0 and zRoot and zRoot:IsA("BasePart") then
+			local offset = zRoot.Position - root.Position
+			local reach = melee.Range + (if child:GetAttribute("IsBoss") then 3 else 0)
+			if offset.Magnitude < math.min(bestDist, reach) + 0.01 and offset.Unit:Dot(look) > 0.2 then
+				bestModel, bestHum, bestDist = child, hum, offset.Magnitude
+			end
+		end
+	end
+	if bestModel and bestHum then
+		bestHum:TakeDamage(melee.Damage)
+		hitEvent:FireClient(player, false, creditKill(player, bestModel, bestHum))
+		return
+	end
+
+	-- 2) trees / rocks
+	local h = World.findHarvestable(root.Position, melee.Range)
+	if h then
+		local res, amount = World.hit(h, melee.Harvest)
+		if amount > 0 then
+			PlayerData.addResource(player, res, amount)
+			notify(player, "+" .. amount .. " " .. Config.RESOURCE_ICONS[res] .. " " .. Config.RESOURCE_NAMES[res], true)
+		end
 	end
 end
 
 -- =====================================================================
--- SHOOTING
+-- GUNS
 -- =====================================================================
 local function isFiniteVector(v: Vector3): boolean
 	return v.X == v.X
@@ -128,19 +246,6 @@ local function makeTracer(from: Vector3, to: Vector3)
 	Debris:AddItem(p, 0.05)
 end
 
-local function getEquippedWeapon(player: Player): (Tool?, string?)
-	local char = player.Character
-	local tool = char and char:FindFirstChildOfClass("Tool")
-	if not tool then
-		return nil, nil
-	end
-	local id = tool:GetAttribute("WeaponId")
-	if typeof(id) ~= "string" or not Config.Weapons[id] then
-		return nil, nil
-	end
-	return tool, id
-end
-
 local function startReload(tool: Tool, weaponId: string)
 	local weapon = Config.Weapons[weaponId]
 	if tool:GetAttribute("Reloading") or tool:GetAttribute("Ammo") == weapon.MagSize then
@@ -166,18 +271,14 @@ local function onShoot(player: Player, targetPos: any)
 	if not data or not PlayerData.getAliveHumanoid(player) then
 		return
 	end
-	local tool, weaponId = getEquippedWeapon(player)
-	if not tool or not weaponId or not data.Owned[weaponId] then
+	local tool, weaponId = getEquipped(player, "WeaponId")
+	local weapon = weaponId and Config.Weapons[weaponId]
+	if not tool or not weaponId or not weapon or not data.Owned[weaponId] then
 		return
 	end
-	local weapon = Config.Weapons[weaponId]
 
-	-- fire rate (with some tolerance for network jitter)
 	local now = os.clock()
-	if now - data.LastShot < Config.getFireDelay(weaponId, data.FireRateLevel) * 0.75 then
-		return
-	end
-	if tool:GetAttribute("Reloading") then
+	if now - data.LastShot < weapon.FireDelay * 0.75 or tool:GetAttribute("Reloading") then
 		return
 	end
 	local ammo = (tool:GetAttribute("Ammo") or 0) :: number
@@ -185,7 +286,6 @@ local function onShoot(player: Player, targetPos: any)
 		startReload(tool, weaponId)
 		return
 	end
-
 	local char = player.Character :: Model
 	local head = char:FindFirstChild("Head")
 	if not head or not head:IsA("BasePart") then
@@ -195,13 +295,11 @@ local function onShoot(player: Player, targetPos: any)
 	tool:SetAttribute("Ammo", ammo - 1)
 
 	local origin = head.Position
-	local aim = targetPos - origin
-	if aim.Magnitude < 0.1 then
+	if (targetPos - origin).Magnitude < 0.1 then
 		return
 	end
 	local aimCF = CFrame.lookAt(origin, targetPos)
 
-	-- bullets pass through players (no friendly fire)
 	local exclude = {}
 	for _, p in ipairs(Players:GetPlayers()) do
 		if p.Character then
@@ -212,16 +310,12 @@ local function onShoot(player: Player, targetPos: any)
 
 	local handle = tool:FindFirstChild("Handle")
 	local muzzle = if handle and handle:IsA("BasePart") then handle.Position else origin
-	local damage = weapon.Damage * Config.getDamageMultiplier(data.DamageLevel)
-	local anyHit, anyHeadshot, anyKill = false, false, false
 	local spread = math.rad(weapon.Spread)
+	local anyHit, anyHeadshot, anyKill = false, false, false
 
 	for _ = 1, weapon.Pellets do
-		local dir = (aimCF * CFrame.Angles(
-			(math.random() * 2 - 1) * spread,
-			(math.random() * 2 - 1) * spread,
-			0
-		)).LookVector * weapon.Range
+		local dir = (aimCF * CFrame.Angles((math.random() * 2 - 1) * spread, (math.random() * 2 - 1) * spread, 0)).LookVector
+			* weapon.Range
 		local result = workspace:Raycast(origin, dir, rayParams)
 		makeTracer(muzzle, if result then result.Position else origin + dir)
 
@@ -229,23 +323,14 @@ local function onShoot(player: Player, targetPos: any)
 		local hum = model and model.Parent == Zombies.folder and model:FindFirstChildOfClass("Humanoid")
 		if result and model and hum and hum.Health > 0 then
 			local headshot = result.Instance.Name == "Head"
-			hum:TakeDamage(if headshot then damage * Config.HEADSHOT_MULTIPLIER else damage)
+			hum:TakeDamage(if headshot then weapon.Damage * Config.HEADSHOT_MULTIPLIER else weapon.Damage)
 			anyHit = true
 			anyHeadshot = anyHeadshot or headshot
-			if hum.Health <= 0 and not model:GetAttribute("Dead") then
-				model:SetAttribute("Dead", true)
-				anyKill = true
-				PlayerData.addKill(player)
-				PlayerData.addPoints(
-					player,
-					if model:GetAttribute("IsBoss") then Config.BOSS_KILL_POINTS else Config.POINTS_PER_KILL
-				)
-			end
+			anyKill = creditKill(player, model, hum) or anyKill
 		end
 	end
 
 	if anyHit then
-		PlayerData.addPoints(player, Config.POINTS_PER_HIT)
 		hitEvent:FireClient(player, anyHeadshot, anyKill)
 	end
 	if ammo - 1 <= 0 then
@@ -263,96 +348,114 @@ local function onReload(player: Player)
 		return
 	end
 	data.LastReload = now
-	local tool, weaponId = getEquippedWeapon(player)
-	if tool and weaponId then
+	local tool, weaponId = getEquipped(player, "WeaponId")
+	if tool and weaponId and Config.Weapons[weaponId] then
 		startReload(tool, weaponId)
 	end
 end
 
 -- =====================================================================
--- SHOP
+-- EATING
 -- =====================================================================
-local function onShop(player: Player, itemId: any): (boolean, string)
+local function onEat(player: Player)
 	local data = PlayerData.get(player)
-	local points = PlayerData.getStat(player, PlayerData.POINTS)
-	if not data or not points then
-		return false, "Lỗi dữ liệu"
-	end
-	if typeof(itemId) ~= "string" then
-		return false, "Vật phẩm không hợp lệ"
+	local hum = PlayerData.getAliveHumanoid(player)
+	if not data or not hum then
+		return
 	end
 	local now = os.clock()
-	if now - data.LastShop < 0.2 then
+	if now - data.LastEat < 0.5 then
+		return
+	end
+	data.LastEat = now
+	if PlayerData.getResource(player, "Food") <= 0 then
+		notify(player, "Hết quả rồi! Đi hái ở bụi quả trong rừng", false)
+		return
+	end
+	local hunger = (player:GetAttribute("Hunger") or 0) :: number
+	if hunger >= Config.HUNGER_MAX then
+		notify(player, "Bạn đang no", false)
+		return
+	end
+	PlayerData.addResource(player, "Food", -1)
+	player:SetAttribute("Hunger", math.min(Config.HUNGER_MAX, hunger + Config.FOOD_HUNGER))
+	hum.Health = math.min(hum.MaxHealth, hum.Health + Config.FOOD_HEAL)
+	notify(player, "Măm măm! +" .. Config.FOOD_HUNGER .. " no", true)
+end
+
+-- =====================================================================
+-- CRAFTING
+-- =====================================================================
+local function onCraft(player: Player, recipeId: any): (boolean, string)
+	local data = PlayerData.get(player)
+	local root = PlayerData.getRoot(player)
+	if not data or not root or not PlayerData.getAliveHumanoid(player) then
+		return false, "Bạn đang gục"
+	end
+	if typeof(recipeId) ~= "string" or not Config.Recipes[recipeId] then
+		return false, "Công thức không tồn tại"
+	end
+	local now = os.clock()
+	if now - data.LastCraft < 0.25 then
 		return false, "Từ từ thôi!"
 	end
-	data.LastShop = now
-
-	-- Buy a weapon
-	local weapon = Config.Weapons[itemId]
-	if weapon then
-		if data.Owned[itemId] then
-			return false, "Bạn đã có " .. weapon.Name
-		end
-		if points.Value < weapon.Cost then
-			return false, "Không đủ điểm (cần " .. weapon.Cost .. ")"
-		end
-		points.Value -= weapon.Cost
-		PlayerData.setOwned(player, itemId)
-		if PlayerData.getAliveHumanoid(player) then
-			local backpack = player:FindFirstChildOfClass("Backpack")
-			if backpack then
-				makeWeaponTool(itemId).Parent = backpack
-			end
-		end
-		return true, "Đã mua " .. weapon.Name .. "! Bấm số để đổi súng"
+	data.LastCraft = now
+	if not World.isNearBench(root.Position) then
+		return false, "Phải đứng gần bàn chế tạo"
 	end
 
-	-- Upgrades
-	if itemId == "Damage" or itemId == "FireRate" then
-		local item = (Config.Shop :: any)[itemId]
-		local level = if itemId == "Damage" then data.DamageLevel else data.FireRateLevel
-		if level >= item.MaxLevel then
-			return false, "Đã đạt cấp tối đa"
-		end
-		local cost = Config.getUpgradeCost(itemId, level)
-		if points.Value < cost then
-			return false, "Không đủ điểm (cần " .. cost .. ")"
-		end
-		points.Value -= cost
-		if itemId == "Damage" then
-			data.DamageLevel = level + 1
-		else
-			data.FireRateLevel = level + 1
-		end
-		player:SetAttribute(itemId .. "Level", level + 1)
-		return true, item.Title .. " lên cấp " .. (level + 1)
+	local recipe = Config.Recipes[recipeId]
+	local cost = Config.getRecipeCost(recipeId, World.getFireLevel())
+	if not cost then
+		return false, "Lửa trại đã đạt cấp tối đa"
 	end
-
-	if itemId == "Heal" then
-		local hum = PlayerData.getAliveHumanoid(player)
-		if not hum then
-			return false, "Bạn đang gục"
-		end
+	if (recipe.Kind == "Melee" or recipe.Kind == "Weapon") and data.Owned[recipeId] then
+		return false, "Bạn đã có " .. recipe.Title
+	end
+	if recipe.Kind == "Heal" then
+		local hum = PlayerData.getAliveHumanoid(player) :: Humanoid
 		if hum.Health >= hum.MaxHealth then
 			return false, "Máu đã đầy"
 		end
-		local cost = Config.Shop.Heal.Cost
-		if points.Value < cost then
-			return false, "Không đủ điểm (cần " .. cost .. ")"
-		end
-		points.Value -= cost
-		hum.Health = hum.MaxHealth
-		return true, "Đã hồi đầy máu"
+	end
+	if not PlayerData.canAfford(player, cost) then
+		return false, "Thiếu nguyên liệu (cần " .. Config.formatCost(cost) .. ")"
 	end
 
-	return false, "Vật phẩm không tồn tại"
+	PlayerData.spend(player, cost)
+
+	if recipe.Kind == "Melee" then
+		PlayerData.setOwned(player, recipeId)
+		local old = findTool(player, "MeleeId", "Axe")
+		local wasEquipped = old ~= nil and old.Parent == player.Character
+		if old then
+			old:Destroy()
+		end
+		local backpack = player:FindFirstChildOfClass("Backpack")
+		makeAxeTool(recipeId).Parent = if wasEquipped then player.Character else backpack
+	elseif recipe.Kind == "Weapon" then
+		PlayerData.setOwned(player, recipeId)
+		local backpack = player:FindFirstChildOfClass("Backpack")
+		if backpack then
+			makeGunTool(recipeId).Parent = backpack
+		end
+	elseif recipe.Kind == "Heal" then
+		local hum = PlayerData.getAliveHumanoid(player) :: Humanoid
+		hum.Health = hum.MaxHealth
+	elseif recipe.Kind == "Fire" then
+		World.upgradeFire()
+		return true, "Lửa trại lên cấp " .. World.getFireLevel() .. "!"
+	end
+	return true, "Đã chế tạo " .. recipe.Title
 end
 
 -- =====================================================================
 function Combat.init()
 	shootEvent.OnServerEvent:Connect(onShoot)
 	reloadEvent.OnServerEvent:Connect(onReload)
-	shopFunction.OnServerInvoke = onShop
+	swingEvent.OnServerEvent:Connect(onSwing)
+	eatEvent.OnServerEvent:Connect(onEat)
+	craftFunction.OnServerInvoke = onCraft
 
 	local function hookPlayer(player: Player)
 		player.CharacterAdded:Connect(function(char)

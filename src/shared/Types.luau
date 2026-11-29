@@ -3,25 +3,27 @@
 -- (remote payloads, workspace attributes) live here so both sides agree.
 
 -- Value of workspace:GetAttribute("State")
-export type GameState = "Waiting" | "Intermission" | "Wave" | "GameOver"
+export type GameState = "Waiting" | "Day" | "Night" | "GameOver" | "Victory"
 
--- Key of Config.Weapons
+export type ResourceId = "Wood" | "Stone" | "Food"
+export type MeleeId = "Axe" | "StoneAxe"
 export type WeaponId = "Pistol" | "Shotgun" | "Rifle"
-
--- Argument sent to the Shop RemoteFunction (server re-validates it).
--- Upgrades or a WeaponId to buy that weapon.
-export type ShopItemId = "Damage" | "FireRate" | "Heal" | WeaponId
+export type RecipeId = "StoneAxe" | "Bandage" | "Pistol" | "FireUpgrade" | "Shotgun" | "Rifle"
 
 --[[
-Remotes (ReplicatedStorage/ZombieRemotes):
-	Shoot  RemoteEvent    client -> server  (targetPos: Vector3)
-	Reload RemoteEvent    client -> server  ()
-	Shop   RemoteFunction client -> server  (itemId: ShopItemId) -> (ok: boolean, message: string)
-	Hit    RemoteEvent    server -> client  (headshot: boolean, kill: boolean)
+Remotes (ReplicatedStorage/ForestRemotes):
+	Shoot   RemoteEvent    client -> server  (targetPos: Vector3)
+	Reload  RemoteEvent    client -> server  ()
+	Swing   RemoteEvent    client -> server  ()           -- axe: hit creature / chop tree / mine rock
+	Eat     RemoteEvent    client -> server  ()
+	Craft   RemoteFunction client -> server  (recipeId: RecipeId) -> (ok: boolean, message: string)
+	Hit     RemoteEvent    server -> client  (headshot: boolean, kill: boolean)
+	Notify  RemoteEvent    server -> client  (message: string, good: boolean)
 
-Weapon Tool attributes (set by server): WeaponId, Ammo, MaxAmmo, Reloading
-Player attributes: DamageLevel, FireRateLevel, Owns_<WeaponId>
-Workspace attributes: State, Wave, Timer, ZombiesLeft, BestWave, BossHealth, BossMaxHealth
+Tool attributes: WeaponId | MeleeId, Ammo, MaxAmmo, Reloading
+Player attributes: Wood, Stone, Food, Hunger, Owns_<Id>
+Workspace attributes: State, Day, Timer, Creatures, BestNight, BossHealth, BossMaxHealth,
+	FireFuel, FireMaxFuel, FireLevel, FireRadius
 ]]
 
 return nil

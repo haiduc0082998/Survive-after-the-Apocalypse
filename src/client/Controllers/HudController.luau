@@ -1,6 +1,7 @@
 --!strict
--- HudController: shooting input, ammo/reload, HUD, boss bar, hit markers and shop UI.
--- Never decides damage, ammo or points — it only displays what the server replicated.
+-- HudController: input (axe swing, guns, eat, reload), HUD (day/night, campfire, health, hunger,
+-- resources, boss), notifications and the crafting panel.
+-- Never decides anything — it only displays what the server replicated.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -13,10 +14,12 @@ local HudController = {}
 
 local DARK = Color3.fromRGB(20, 20, 22)
 local RED = Color3.fromRGB(230, 70, 70)
+local ORANGE = Color3.fromRGB(255, 160, 60)
+local GOLD = Color3.fromRGB(255, 215, 80)
 local WHITE = Color3.new(1, 1, 1)
 local GREEN_BTN = Color3.fromRGB(50, 110, 60)
 local GREY_BTN = Color3.fromRGB(45, 45, 50)
-local MAX_BTN = Color3.fromRGB(60, 60, 60)
+local DONE_BTN = Color3.fromRGB(60, 60, 60)
 
 local function make(className: string, props: { [string]: any }, parent: Instance?): any
 	local o = Instance.new(className)
@@ -34,45 +37,63 @@ end
 local function label(props: { [string]: any }, parent: Instance): TextLabel
 	props.BackgroundTransparency = props.BackgroundTransparency or 1
 	props.Font = props.Font or Enum.Font.GothamBold
-	props.TextScaled = if props.TextScaled == nil then true else props.TextScaled
+	if props.TextScaled == nil then
+		props.TextScaled = true
+	end
 	props.TextColor3 = props.TextColor3 or WHITE
 	return make("TextLabel", props, parent)
 end
 
+-- A labelled progress bar; returns (frame, fill, text)
+local function bar(parent: Instance, pos: UDim2, size: UDim2, color: Color3, anchor: Vector2?): (Frame, Frame, TextLabel)
+	local back = make("Frame", {
+		AnchorPoint = anchor or Vector2.new(0, 0),
+		Position = pos,
+		Size = size,
+		BackgroundColor3 = DARK,
+		BackgroundTransparency = 0.2,
+	}, parent)
+	corner(back, 6)
+	local fill = make("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = color }, back)
+	corner(fill, 6)
+	local text = label({ Size = UDim2.new(1, 0, 1, 0), TextStrokeTransparency = 0.5, ZIndex = 2, Text = "" }, back)
+	return back, fill, text
+end
+
+local function formatTime(seconds: number): string
+	return string.format("%d:%02d", math.floor(seconds / 60), seconds % 60)
+end
+
 function HudController.start()
 	local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
-	local remotes = ReplicatedStorage:WaitForChild("ZombieRemotes")
+	local remotes = ReplicatedStorage:WaitForChild("ForestRemotes")
 	local shootEvent = remotes:WaitForChild("Shoot") :: RemoteEvent
 	local reloadEvent = remotes:WaitForChild("Reload") :: RemoteEvent
-	local shopFunction = remotes:WaitForChild("Shop") :: RemoteFunction
+	local swingEvent = remotes:WaitForChild("Swing") :: RemoteEvent
+	local eatEvent = remotes:WaitForChild("Eat") :: RemoteEvent
+	local craftFunction = remotes:WaitForChild("Craft") :: RemoteFunction
 	local hitEvent = remotes:WaitForChild("Hit") :: RemoteEvent
+	local notifyEvent = remotes:WaitForChild("Notify") :: RemoteEvent
 
 	local player = Players.LocalPlayer
 	local mouse = player:GetMouse()
-	local leaderstats = player:WaitForChild("leaderstats")
-	local pointsValue = leaderstats:WaitForChild("Điểm") :: IntValue
 
 	pcall(function()
-		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false) -- custom health bar instead
+		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
 	end)
 
-	local gui = make("ScreenGui", { Name = "ZombieHUD", ResetOnSpawn = false }, player:WaitForChild("PlayerGui"))
+	local gui = make("ScreenGui", { Name = "ForestHUD", ResetOnSpawn = false, IgnoreGuiInset = true }, player:WaitForChild("PlayerGui"))
 
-	-- ===== Top: wave + status =====
+	-- ===== Top: day/night + status =====
 	local top = make("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 8),
-		Size = UDim2.new(0, 340, 0, 66),
+		Position = UDim2.new(0.5, 0, 0, 44),
+		Size = UDim2.new(0, 360, 0, 66),
 		BackgroundColor3 = DARK,
 		BackgroundTransparency = 0.25,
 	}, gui)
 	corner(top)
-	local waveLabel = label({
-		Size = UDim2.new(1, 0, 0.55, 0),
-		Font = Enum.Font.GothamBlack,
-		TextColor3 = RED,
-		Text = "SINH TỒN ZOMBIE",
-	}, top)
+	local phaseLabel = label({ Size = UDim2.new(1, 0, 0.55, 0), Font = Enum.Font.GothamBlack, TextColor3 = GOLD, Text = Config.GAME_NAME }, top)
 	local statusLabel = label({
 		Position = UDim2.new(0, 0, 0.55, 0),
 		Size = UDim2.new(1, 0, 0.4, 0),
@@ -80,146 +101,123 @@ function HudController.start()
 		Text = "Đang chờ...",
 	}, top)
 
-	-- ===== Boss bar =====
-	local bossBack = make("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 82),
-		Size = UDim2.new(0, 420, 0, 22),
-		BackgroundColor3 = DARK,
-		BackgroundTransparency = 0.2,
-		Visible = false,
-	}, gui)
-	corner(bossBack, 6)
-	local bossFill = make("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = Color3.fromRGB(170, 30, 30) }, bossBack)
-	corner(bossFill, 6)
-	local bossText = label({ Size = UDim2.new(1, 0, 1, 0), Text = "BOSS", TextStrokeTransparency = 0.5, ZIndex = 2 }, bossBack)
+	local _, fireFill, fireText = bar(gui, UDim2.new(0.5, 0, 0, 116), UDim2.new(0, 360, 0, 20), ORANGE, Vector2.new(0.5, 0))
+	local bossBack, bossFill, bossText = bar(gui, UDim2.new(0.5, 0, 0, 142), UDim2.new(0, 420, 0, 22), Color3.fromRGB(170, 30, 30), Vector2.new(0.5, 0))
+	bossBack.Visible = false
 
-	local deadLabel = label({
+	local warnLabel = label({
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 110),
-		Size = UDim2.new(0, 340, 0, 24),
-		TextColor3 = Color3.fromRGB(255, 200, 90),
-		TextStrokeTransparency = 0.5,
-		Text = "Bạn đã gục – sẽ hồi sinh khi hết đợt",
+		Position = UDim2.new(0.5, 0, 0, 170),
+		Size = UDim2.new(0, 420, 0, 24),
+		TextColor3 = Color3.fromRGB(255, 120, 120),
+		TextStrokeTransparency = 0.4,
+		Text = "",
 		Visible = false,
 	}, gui)
 
-	-- ===== Health (bottom left) =====
-	local hpBack = make("Frame", {
+	-- ===== Bottom left: tool, hunger, health =====
+	local toolLabel = label({
 		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.new(0, 16, 1, -16),
-		Size = UDim2.new(0, 260, 0, 28),
-		BackgroundColor3 = DARK,
-		BackgroundTransparency = 0.2,
-	}, gui)
-	corner(hpBack)
-	local hpFill = make("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = Color3.fromRGB(90, 200, 90) }, hpBack)
-	corner(hpFill)
-	local hpText = label({ Size = UDim2.new(1, 0, 1, 0), TextStrokeTransparency = 0.6, Text = "100 / 100", ZIndex = 2 }, hpBack)
-
-	-- ===== Ammo (bottom left, above health) =====
-	local ammoLabel = label({
-		AnchorPoint = Vector2.new(0, 1),
-		Position = UDim2.new(0, 16, 1, -50),
-		Size = UDim2.new(0, 260, 0, 34),
+		Position = UDim2.new(0, 16, 1, -84),
+		Size = UDim2.new(0, 280, 0, 30),
 		Font = Enum.Font.GothamBlack,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextStrokeTransparency = 0.5,
 		Text = "",
 	}, gui)
+	local _, hungerFill, hungerText = bar(gui, UDim2.new(0, 16, 1, -50), UDim2.new(0, 280, 0, 24), ORANGE, Vector2.new(0, 1))
+	local _, hpFill, hpText = bar(gui, UDim2.new(0, 16, 1, -16), UDim2.new(0, 280, 0, 28), Color3.fromRGB(90, 200, 90), Vector2.new(0, 1))
 
-	-- ===== Points + shop button (bottom right) =====
-	local pointsLabel = label({
+	-- ===== Bottom right: resources =====
+	local resPanel = make("Frame", {
 		AnchorPoint = Vector2.new(1, 1),
 		Position = UDim2.new(1, -16, 1, -16),
-		Size = UDim2.new(0, 220, 0, 36),
+		Size = UDim2.new(0, 230, 0, 120),
 		BackgroundColor3 = DARK,
-		BackgroundTransparency = 0.2,
-		Font = Enum.Font.GothamBlack,
-		TextColor3 = Color3.fromRGB(255, 215, 80),
-		Text = "💰 0",
+		BackgroundTransparency = 0.25,
 	}, gui)
-	corner(pointsLabel)
+	corner(resPanel)
+	make("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6) }, resPanel)
+	make("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, resPanel)
+	local resLabels: { [string]: TextLabel } = {}
+	for i, res in ipairs(Config.RESOURCES) do
+		resLabels[res] = label({
+			LayoutOrder = i,
+			Size = UDim2.new(1, 0, 0, 28),
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Text = "",
+		}, resPanel)
+	end
+	label({
+		LayoutOrder = 9,
+		Size = UDim2.new(1, 0, 0, 18),
+		Font = Enum.Font.Gotham,
+		TextColor3 = Color3.fromRGB(190, 190, 190),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Text = "F: ăn quả · C: chế tạo · R: nạp đạn",
+	}, resPanel)
 
-	local shopButton = make("TextButton", {
-		AnchorPoint = Vector2.new(1, 1),
-		Position = UDim2.new(1, -16, 1, -60),
-		Size = UDim2.new(0, 220, 0, 36),
-		BackgroundColor3 = RED,
-		Font = Enum.Font.GothamBold,
-		TextScaled = true,
-		TextColor3 = WHITE,
-		Text = "🛒 Cửa hàng [B]",
-	}, gui)
-	corner(shopButton)
-
-	-- ===== Shop panel =====
-	local shopPanel = make("Frame", {
-		AnchorPoint = Vector2.new(1, 1),
-		Position = UDim2.new(1, -16, 1, -104),
-		Size = UDim2.new(0, 320, 0, 0),
+	-- ===== Crafting panel =====
+	local craftPanel = make("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.55, 0),
+		Size = UDim2.new(0, 380, 0, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
 		BackgroundColor3 = DARK,
-		BackgroundTransparency = 0.1,
+		BackgroundTransparency = 0.08,
 		Visible = false,
 	}, gui)
-	corner(shopPanel)
+	corner(craftPanel)
 	make("UIPadding", {
-		PaddingTop = UDim.new(0, 8),
-		PaddingBottom = UDim.new(0, 8),
-		PaddingLeft = UDim.new(0, 8),
-		PaddingRight = UDim.new(0, 8),
-	}, shopPanel)
-	make("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, shopPanel)
+		PaddingTop = UDim.new(0, 10),
+		PaddingBottom = UDim.new(0, 10),
+		PaddingLeft = UDim.new(0, 10),
+		PaddingRight = UDim.new(0, 10),
+	}, craftPanel)
+	make("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, craftPanel)
+	label({ LayoutOrder = 0, Size = UDim2.new(1, 0, 0, 26), Font = Enum.Font.GothamBlack, TextColor3 = GOLD, Text = "🔨 BÀN CHẾ TẠO" }, craftPanel)
 
-	local order = 0
-	local function section(text: string)
-		order += 1
-		label({ LayoutOrder = order, Size = UDim2.new(1, 0, 0, 20), TextColor3 = Color3.fromRGB(255, 215, 80), Text = text }, shopPanel)
-	end
-	local function shopButtonRow(): TextButton
-		order += 1
+	local craftBtns: { [string]: TextButton } = {}
+	for i, id in ipairs(Config.RECIPE_ORDER) do
 		local b = make("TextButton", {
-			LayoutOrder = order,
-			Size = UDim2.new(1, 0, 0, 46),
+			LayoutOrder = i,
+			Size = UDim2.new(1, 0, 0, 48),
 			BackgroundColor3 = GREY_BTN,
 			Font = Enum.Font.GothamMedium,
 			TextSize = 15,
 			TextWrapped = true,
 			TextColor3 = WHITE,
 			Text = "",
-		}, shopPanel)
+		}, craftPanel)
 		corner(b, 6)
-		return b
+		craftBtns[id] = b
 	end
-
-	section("NÂNG CẤP")
-	local damageBtn = shopButtonRow()
-	local fireRateBtn = shopButtonRow()
-	local healBtn = shopButtonRow()
-	section("SÚNG")
-	local weaponBtns: { [string]: TextButton } = {}
-	for _, id in ipairs(Config.WEAPON_ORDER) do
-		if Config.Weapons[id].Cost > 0 then
-			weaponBtns[id] = shopButtonRow()
-		end
-	end
+	local closeBtn = make("TextButton", {
+		LayoutOrder = 99,
+		Size = UDim2.new(1, 0, 0, 32),
+		BackgroundColor3 = RED,
+		Font = Enum.Font.GothamBold,
+		TextSize = 16,
+		TextColor3 = WHITE,
+		Text = "Đóng",
+	}, craftPanel)
+	corner(closeBtn, 6)
 
 	-- ===== Toast, banner, hit marker =====
 	local toast = label({
 		AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.new(0.5, 0, 1, -60),
-		Size = UDim2.new(0, 380, 0, 30),
+		Position = UDim2.new(0.5, 0, 1, -150),
+		Size = UDim2.new(0, 420, 0, 30),
 		TextStrokeTransparency = 1,
 		TextTransparency = 1,
 		Text = "",
 	}, gui)
 	local banner = label({
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0.5, 0, 0.35, 0),
-		Size = UDim2.new(0, 600, 0, 80),
+		Position = UDim2.new(0.5, 0, 0.38, 0),
+		Size = UDim2.new(0, 640, 0, 80),
 		Font = Enum.Font.GothamBlack,
-		TextColor3 = RED,
+		TextColor3 = GOLD,
 		TextStrokeTransparency = 1,
 		TextTransparency = 1,
 		Text = "",
@@ -232,34 +230,38 @@ function HudController.start()
 		TextTransparency = 1,
 		ZIndex = 5,
 	}, gui)
-	gui.IgnoreGuiInset = true -- so the hit marker lines up with the mouse
 
 	local function showToast(text: string, good: boolean)
 		toast.Text = text
-		toast.TextColor3 = if good then Color3.fromRGB(120, 255, 120) else Color3.fromRGB(255, 120, 120)
+		toast.TextColor3 = if good then Color3.fromRGB(140, 255, 140) else Color3.fromRGB(255, 130, 130)
 		toast.TextTransparency = 0
 		toast.TextStrokeTransparency = 0.4
-		TweenService:Create(toast, TweenInfo.new(1.5, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0, false, 1), {
+		TweenService:Create(toast, TweenInfo.new(1.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0, false, 1), {
 			TextTransparency = 1,
 			TextStrokeTransparency = 1,
 		}):Play()
 	end
 
-	local function showBanner(text: string)
+	local function showBanner(text: string, color: Color3)
 		banner.Text = text
+		banner.TextColor3 = color
 		banner.TextTransparency = 0
 		banner.TextStrokeTransparency = 0.3
-		banner.Size = UDim2.new(0, 400, 0, 55)
-		TweenService:Create(banner, TweenInfo.new(0.3, Enum.EasingStyle.Back), { Size = UDim2.new(0, 600, 0, 80) }):Play()
-		TweenService:Create(banner, TweenInfo.new(1, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0, false, 1.5), {
+		banner.Size = UDim2.new(0, 420, 0, 55)
+		TweenService:Create(banner, TweenInfo.new(0.3, Enum.EasingStyle.Back), { Size = UDim2.new(0, 640, 0, 80) }):Play()
+		TweenService:Create(banner, TweenInfo.new(1, Enum.EasingStyle.Quad, Enum.EasingDirection.In, 0, false, 2), {
 			TextTransparency = 1,
 			TextStrokeTransparency = 1,
 		}):Play()
 	end
+
+	notifyEvent.OnClientEvent:Connect(function(message: string, good: boolean)
+		showToast(message, good)
+	end)
 
 	hitEvent.OnClientEvent:Connect(function(headshot: boolean, kill: boolean)
 		hitMarker.Position = UDim2.fromOffset(mouse.X, mouse.Y)
-		hitMarker.TextColor3 = if kill then RED elseif headshot then Color3.fromRGB(255, 215, 80) else WHITE
+		hitMarker.TextColor3 = if kill then RED elseif headshot then GOLD else WHITE
 		hitMarker.TextTransparency = 0
 		hitMarker.Size = UDim2.new(0, if kill then 38 else 26, 0, if kill then 38 else 26)
 		TweenService:Create(hitMarker, TweenInfo.new(0.25), { TextTransparency = 1 }):Play()
@@ -268,29 +270,77 @@ function HudController.start()
 	-- =====================================================================
 	-- HUD UPDATES
 	-- =====================================================================
+	local function getRoot(): BasePart?
+		local char = player.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		return if root and root:IsA("BasePart") then root else nil
+	end
+
 	local function isAlive(): boolean
 		local char = player.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
 		return hum ~= nil and hum.Health > 0
 	end
 
+	local function inFireLight(): boolean
+		local root = getRoot()
+		local radius = (workspace:GetAttribute("FireRadius") or 0) :: number
+		if not root or radius <= 0 then
+			return false
+		end
+		local camp = Config.CAMP_POSITION
+		return Vector3.new(root.Position.X - camp.X, 0, root.Position.Z - camp.Z).Magnitude < radius
+	end
+
 	local function updateTop()
 		local state = workspace:GetAttribute("State") or "Waiting"
-		local wave = (workspace:GetAttribute("Wave") or 0) :: number
-		waveLabel.Text = if wave > 0 then ("ĐỢT " .. wave) else "SINH TỒN ZOMBIE"
+		local day = (workspace:GetAttribute("Day") or 0) :: number
+		local timer = (workspace:GetAttribute("Timer") or 0) :: number
 
-		if state == "Intermission" then
-			local nextWave = wave + 1
-			local bossNote = if Config.isBossWave(nextWave) then " ⚠ BOSS!" else ""
-			statusLabel.Text = "Đợt tiếp theo sau " .. (workspace:GetAttribute("Timer") or 0) .. "s" .. bossNote
-		elseif state == "Wave" then
-			statusLabel.Text = "Còn " .. (workspace:GetAttribute("ZombiesLeft") or 0) .. " zombie"
+		if state == "Day" then
+			phaseLabel.Text = "☀ NGÀY " .. day .. "  ·  " .. formatTime(timer)
+			phaseLabel.TextColor3 = GOLD
+			local bossNote = if Config.isBossNight(day) then "  ⚠ Đêm nay có " .. Config.BOSS_NAME .. "!" else ""
+			statusLabel.Text = "Đi kiếm gỗ, đá, quả trước khi trời tối" .. bossNote
+		elseif state == "Night" then
+			phaseLabel.Text = "🌙 ĐÊM " .. day .. "  ·  " .. formatTime(timer)
+			phaseLabel.TextColor3 = Color3.fromRGB(150, 170, 255)
+			statusLabel.Text = (workspace:GetAttribute("Creatures") or 0) .. " sinh vật đang rình rập"
 		elseif state == "GameOver" then
-			statusLabel.Text = "Kỷ lục: " .. (workspace:GetAttribute("BestWave") or 0) .. " đợt"
+			phaseLabel.Text = "BẠN ĐÃ GỤC"
+			phaseLabel.TextColor3 = RED
+			statusLabel.Text = "Kỷ lục: " .. (workspace:GetAttribute("BestNight") or 0) .. " đêm"
+		elseif state == "Victory" then
+			phaseLabel.Text = "🏆 CHIẾN THẮNG!"
+			phaseLabel.TextColor3 = GOLD
+			statusLabel.Text = "Đã sống sót " .. Config.NIGHTS_TO_WIN .. " đêm"
 		else
-			statusLabel.Text = "Đang chờ người chơi..."
+			phaseLabel.Text = Config.GAME_NAME
+			phaseLabel.TextColor3 = GOLD
+			statusLabel.Text = "Sống sót " .. Config.NIGHTS_TO_WIN .. " đêm để chiến thắng"
 		end
-		deadLabel.Visible = state == "Wave" and not isAlive()
+
+		if state == "Night" and not isAlive() then
+			warnLabel.Text = "Bạn đã gục – sẽ hồi sinh lúc bình minh"
+			warnLabel.Visible = true
+		elseif state == "Night" and not inFireLight() then
+			warnLabel.Text = "⚠ Bạn đang ở ngoài ánh lửa!"
+			warnLabel.Visible = true
+		else
+			warnLabel.Visible = false
+		end
+	end
+
+	local function updateFire()
+		local fuel = (workspace:GetAttribute("FireFuel") or 0) :: number
+		local max = (workspace:GetAttribute("FireMaxFuel") or 1) :: number
+		local lvl = (workspace:GetAttribute("FireLevel") or 1) :: number
+		local ratio = math.clamp(fuel / math.max(max, 1), 0, 1)
+		fireFill.Size = UDim2.new(ratio, 0, 1, 0)
+		fireFill.BackgroundColor3 = RED:Lerp(ORANGE, ratio)
+		fireText.Text = if fuel > 0
+			then string.format("🔥 Lửa trại cấp %d · %d%%", lvl, math.floor(ratio * 100))
+			else "🔥 LỬA ĐÃ TẮT! Thêm củi ngay!"
 	end
 
 	local function updateBoss()
@@ -298,44 +348,42 @@ function HudController.start()
 		local max = (workspace:GetAttribute("BossMaxHealth") or 1) :: number
 		bossBack.Visible = hp > 0
 		bossFill.Size = UDim2.new(math.clamp(hp / math.max(max, 1), 0, 1), 0, 1, 0)
-		bossText.Text = "BOSS  " .. hp .. " / " .. max
+		bossText.Text = Config.BOSS_NAME .. "  " .. hp .. " / " .. max
 	end
 
-	local function updateShop()
-		local points = pointsValue.Value
-		pointsLabel.Text = "💰 " .. points
-
-		local function fillUpgrade(btn: TextButton, itemId: string, detail: string)
-			local item = (Config.Shop :: any)[itemId]
-			local level = (player:GetAttribute(itemId .. "Level") or 0) :: number
-			if level >= item.MaxLevel then
-				btn.Text = item.Title .. " (TỐI ĐA)\n" .. detail
-				btn.BackgroundColor3 = MAX_BTN
-			else
-				local cost = Config.getUpgradeCost(itemId, level)
-				btn.Text = item.Title .. " cấp " .. level .. "/" .. item.MaxLevel .. " – " .. cost .. " điểm\n" .. detail
-				btn.BackgroundColor3 = if points >= cost then GREEN_BTN else GREY_BTN
-			end
+	local function updateResources()
+		for _, res in ipairs(Config.RESOURCES) do
+			resLabels[res].Text = Config.RESOURCE_ICONS[res] .. " " .. Config.RESOURCE_NAMES[res] .. ": " .. (player:GetAttribute(res) or 0)
 		end
+		local hunger = (player:GetAttribute("Hunger") or 0) :: number
+		local ratio = math.clamp(hunger / Config.HUNGER_MAX, 0, 1)
+		hungerFill.Size = UDim2.new(ratio, 0, 1, 0)
+		hungerText.Text = if hunger <= 0 then "🍖 ĐÓI LẢ! Ăn gì đi (F)" else "🍖 No: " .. math.floor(hunger)
+	end
 
-		local dmgLevel = (player:GetAttribute("DamageLevel") or 0) :: number
-		local frLevel = (player:GetAttribute("FireRateLevel") or 0) :: number
-		fillUpgrade(damageBtn, "Damage", string.format("Hiện tại: x%.2f sát thương", Config.getDamageMultiplier(dmgLevel)))
-		fillUpgrade(fireRateBtn, "FireRate", string.format("Hiện tại: bắn nhanh x%.2f", 1 / (Config.Shop.FireRate.Multiplier ^ frLevel)))
-
-		local healCost = Config.Shop.Heal.Cost
-		healBtn.Text = Config.Shop.Heal.Title .. " – " .. healCost .. " điểm"
-		healBtn.BackgroundColor3 = if points >= healCost then GREEN_BTN else GREY_BTN
-
-		for id, btn in pairs(weaponBtns) do
-			local w = Config.Weapons[id]
-			local stats = string.format("%d sát thương x%d viên · băng %d", w.Damage, w.Pellets, w.MagSize)
-			if player:GetAttribute("Owns_" .. id) then
-				btn.Text = w.Name .. " (ĐÃ CÓ)\n" .. stats
-				btn.BackgroundColor3 = MAX_BTN
+	local function updateCraft()
+		local fireLevel = (workspace:GetAttribute("FireLevel") or 1) :: number
+		for id, btn in pairs(craftBtns) do
+			local recipe = Config.Recipes[id]
+			local cost = Config.getRecipeCost(id, fireLevel)
+			local owned = (recipe.Kind == "Melee" or recipe.Kind == "Weapon") and player:GetAttribute("Owns_" .. id) == true
+			if owned then
+				btn.Text = recipe.Title .. " (ĐÃ CÓ)\n" .. recipe.Desc
+				btn.BackgroundColor3 = DONE_BTN
+			elseif not cost then
+				btn.Text = recipe.Title .. " (TỐI ĐA)\n" .. recipe.Desc
+				btn.BackgroundColor3 = DONE_BTN
 			else
-				btn.Text = w.Name .. " – " .. w.Cost .. " điểm\n" .. stats
-				btn.BackgroundColor3 = if points >= w.Cost then GREEN_BTN else GREY_BTN
+				local affordable = true
+				for _, res in ipairs(Config.RESOURCES) do
+					local need = (cost :: any)[res]
+					if need and ((player:GetAttribute(res) or 0) :: number) < need then
+						affordable = false
+					end
+				end
+				local title = if id == "FireUpgrade" then recipe.Title .. " → cấp " .. (fireLevel + 1) else recipe.Title
+				btn.Text = title .. "   " .. Config.formatCost(cost) .. "\n" .. recipe.Desc
+				btn.BackgroundColor3 = if affordable then GREEN_BTN else GREY_BTN
 			end
 		end
 	end
@@ -343,116 +391,135 @@ function HudController.start()
 	local lastState = workspace:GetAttribute("State")
 	workspace:GetAttributeChangedSignal("State"):Connect(function()
 		local state = workspace:GetAttribute("State")
+		local day = (workspace:GetAttribute("Day") or 0) :: number
 		if state ~= lastState then
-			local wave = (workspace:GetAttribute("Wave") or 0) :: number
-			if state == "Wave" then
-				showBanner(if Config.isBossWave(wave) then "⚠ ĐỢT " .. wave .. ": BOSS XUẤT HIỆN!" else "ĐỢT " .. wave .. " BẮT ĐẦU!")
+			if state == "Night" then
+				if Config.isBossNight(day) then
+					showBanner("⚠ ĐÊM " .. day .. ": " .. Config.BOSS_NAME .. " ĐANG TỚI!", RED)
+				else
+					showBanner("🌙 ĐÊM " .. day .. " – về bên lửa trại!", Color3.fromRGB(150, 170, 255))
+				end
+			elseif state == "Day" then
+				showBanner(if day == 1 then "☀ NGÀY 1 – chặt cây, giữ lửa!" else "☀ TRỜI SÁNG! Ngày " .. day, GOLD)
 			elseif state == "GameOver" then
-				showBanner("GAME OVER")
-			elseif state == "Intermission" and lastState == "Wave" then
-				showBanner("SỐNG SÓT! +" .. Config.WAVE_BONUS * wave .. " điểm")
+				showBanner("TẤT CẢ ĐÃ GỤC", RED)
+			elseif state == "Victory" then
+				showBanner("🏆 SỐNG SÓT " .. Config.NIGHTS_TO_WIN .. " ĐÊM!", GOLD)
 			end
 			lastState = state
 		end
 		updateTop()
 	end)
-	for _, attr in ipairs({ "Wave", "Timer", "ZombiesLeft", "BestWave" }) do
+	for _, attr in ipairs({ "Day", "Timer", "Creatures", "BestNight" }) do
 		workspace:GetAttributeChangedSignal(attr):Connect(updateTop)
 	end
+	for _, attr in ipairs({ "FireFuel", "FireMaxFuel", "FireLevel" }) do
+		workspace:GetAttributeChangedSignal(attr):Connect(updateFire)
+	end
+	workspace:GetAttributeChangedSignal("FireLevel"):Connect(updateCraft)
 	workspace:GetAttributeChangedSignal("BossHealth"):Connect(updateBoss)
 	workspace:GetAttributeChangedSignal("BossMaxHealth"):Connect(updateBoss)
-	pointsValue.Changed:Connect(updateShop)
-	player.AttributeChanged:Connect(updateShop)
+	player.AttributeChanged:Connect(function()
+		updateResources()
+		updateCraft()
+	end)
 
-	-- ===== Shop actions =====
-	local function toggleShop()
-		shopPanel.Visible = not shopPanel.Visible
+	-- ===== Crafting =====
+	local function nearBench(): boolean
+		local root = getRoot()
+		return root ~= nil and (root.Position - (Config.CAMP_POSITION + Config.BENCH_OFFSET)).Magnitude <= Config.CRAFT_RANGE
 	end
-	shopButton.Activated:Connect(toggleShop)
 
-	local function buy(itemId: string)
-		local ok, success, message = pcall(function()
-			return shopFunction:InvokeServer(itemId)
-		end)
-		if ok then
-			showToast(message or "", success == true)
-		else
-			showToast("Lỗi kết nối", false)
+	local function openCraft()
+		updateCraft()
+		craftPanel.Visible = true
+	end
+	closeBtn.Activated:Connect(function()
+		craftPanel.Visible = false
+	end)
+
+	-- The bench's ProximityPrompt (key C) opens the panel
+	local function hookPrompt(pr: Instance)
+		if pr:IsA("ProximityPrompt") and pr.Name == "CraftPrompt" then
+			pr.Triggered:Connect(openCraft)
 		end
 	end
-	damageBtn.Activated:Connect(function()
-		buy("Damage")
-	end)
-	fireRateBtn.Activated:Connect(function()
-		buy("FireRate")
-	end)
-	healBtn.Activated:Connect(function()
-		buy("Heal")
-	end)
-	for id, btn in pairs(weaponBtns) do
+	local forest = workspace:WaitForChild("Forest")
+	for _, d in ipairs(forest:GetDescendants()) do
+		hookPrompt(d)
+	end
+	forest.DescendantAdded:Connect(hookPrompt)
+
+	for id, btn in pairs(craftBtns) do
 		btn.Activated:Connect(function()
-			buy(id)
+			local ok, success, message = pcall(function()
+				return craftFunction:InvokeServer(id)
+			end)
+			if ok then
+				showToast(message or "", success == true)
+			else
+				showToast("Lỗi kết nối", false)
+			end
 		end)
 	end
 
 	-- =====================================================================
-	-- CHARACTER, HEALTH, WEAPONS
+	-- CHARACTER + TOOLS
 	-- =====================================================================
-	local firing = false
-	local lastShot = 0
+	local holding = false
+	local lastAction = 0
 	local hookedTools: { [Tool]: boolean } = setmetatable({}, { __mode = "k" }) :: any
 	local charConns: { RBXScriptConnection } = {}
-	local toolConns: { RBXScriptConnection } = {}
+	local packConns: { RBXScriptConnection } = {}
 
-	local function equippedWeapon(): Tool?
+	local function equippedTool(): Tool?
 		local char = player.Character
 		local tool = char and char:FindFirstChildOfClass("Tool")
-		if tool and tool:GetAttribute("WeaponId") then
-			return tool
-		end
-		return nil
+		return tool
 	end
 
-	local function updateAmmo()
-		local tool = equippedWeapon()
+	local function updateTool()
+		local tool = equippedTool()
 		if not tool then
-			ammoLabel.Text = ""
-			return
-		end
-		if tool:GetAttribute("Reloading") then
-			ammoLabel.Text = tool.Name .. "  ·  Đang nạp đạn..."
-			ammoLabel.TextColor3 = Color3.fromRGB(255, 200, 90)
+			toolLabel.Text = ""
+		elseif tool:GetAttribute("MeleeId") then
+			toolLabel.Text = "🪓 " .. tool.Name
+			toolLabel.TextColor3 = WHITE
+		elseif tool:GetAttribute("Reloading") then
+			toolLabel.Text = tool.Name .. "  ·  Đang nạp đạn..."
+			toolLabel.TextColor3 = Color3.fromRGB(255, 200, 90)
 		else
 			local ammo = (tool:GetAttribute("Ammo") or 0) :: number
-			ammoLabel.Text = tool.Name .. "  ·  " .. ammo .. " / " .. (tool:GetAttribute("MaxAmmo") or 0)
-			ammoLabel.TextColor3 = if ammo == 0 then RED else WHITE
+			toolLabel.Text = tool.Name .. "  ·  " .. ammo .. " / " .. (tool:GetAttribute("MaxAmmo") or 0)
+			toolLabel.TextColor3 = if ammo == 0 then RED else WHITE
 		end
 	end
 
 	local function hookTool(child: Instance)
-		if not child:IsA("Tool") or not child:GetAttribute("WeaponId") then
+		if not child:IsA("Tool") then
 			return
 		end
-		updateAmmo()
+		updateTool()
 		if hookedTools[child] then
 			return
 		end
 		hookedTools[child] = true
 		child.Activated:Connect(function()
-			firing = true
+			holding = true
 		end)
 		child.Deactivated:Connect(function()
-			firing = false
+			holding = false
 		end)
 		child.Unequipped:Connect(function()
-			firing = false
-			task.defer(updateAmmo)
+			holding = false
+			task.defer(updateTool)
 		end)
-		child.AttributeChanged:Connect(updateAmmo)
+		child.AttributeChanged:Connect(updateTool)
 	end
 
 	local function onCharacter(char: Model)
-		firing = false
+		holding = false
+		craftPanel.Visible = false
 		mouse.TargetFilter = char
 		for _, c in ipairs(charConns) do
 			c:Disconnect()
@@ -464,32 +531,31 @@ function HudController.start()
 		end
 		table.insert(charConns, char.ChildAdded:Connect(hookTool))
 		table.insert(charConns, char.ChildRemoved:Connect(function()
-			task.defer(updateAmmo)
+			task.defer(updateTool)
 		end))
 
 		local hum = char:WaitForChild("Humanoid") :: Humanoid
 		local function updateHealth()
 			local ratio = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
 			hpFill.Size = UDim2.new(ratio, 0, 1, 0)
-			hpFill.BackgroundColor3 = Color3.fromRGB(230, 70, 70):Lerp(Color3.fromRGB(90, 200, 90), ratio)
-			hpText.Text = math.ceil(hum.Health) .. " / " .. hum.MaxHealth
+			hpFill.BackgroundColor3 = RED:Lerp(Color3.fromRGB(90, 200, 90), ratio)
+			hpText.Text = "❤ " .. math.ceil(hum.Health) .. " / " .. hum.MaxHealth
 			updateTop()
 		end
 		table.insert(charConns, hum.HealthChanged:Connect(updateHealth))
 		updateHealth()
-		updateAmmo()
+		updateTool()
 	end
 
-	-- Tools added to the backpack (e.g. bought weapons) also need hooking
 	local function onBackpack(backpack: Instance)
-		for _, c in ipairs(toolConns) do
+		for _, c in ipairs(packConns) do
 			c:Disconnect()
 		end
-		table.clear(toolConns)
+		table.clear(packConns)
 		for _, child in ipairs(backpack:GetChildren()) do
 			hookTool(child)
 		end
-		table.insert(toolConns, backpack.ChildAdded:Connect(hookTool))
+		table.insert(packConns, backpack.ChildAdded:Connect(hookTool))
 	end
 	player.ChildAdded:Connect(function(child)
 		if child:IsA("Backpack") then
@@ -506,47 +572,67 @@ function HudController.start()
 		task.spawn(onCharacter, player.Character)
 	end
 
-	-- Hold to fire (the server still enforces fire rate and ammo)
+	-- Hold to keep swinging/firing (the server still enforces every rate limit)
 	RunService.Heartbeat:Connect(function()
-		if not firing then
+		if craftPanel.Visible and not nearBench() then
+			craftPanel.Visible = false
+		end
+		if not holding then
 			return
 		end
-		local tool = equippedWeapon()
+		local tool = equippedTool()
 		if not tool or not isAlive() then
-			firing = false
+			holding = false
 			return
 		end
-		if tool:GetAttribute("Reloading") then
-			return
-		end
-		local weaponId = tool:GetAttribute("WeaponId") :: string
 		local now = os.clock()
-		if now - lastShot < Config.getFireDelay(weaponId, (player:GetAttribute("FireRateLevel") or 0) :: number) then
-			return
+		local meleeId = tool:GetAttribute("MeleeId")
+		local weaponId = tool:GetAttribute("WeaponId")
+		if typeof(meleeId) == "string" and Config.Melee[meleeId] then
+			if now - lastAction >= Config.Melee[meleeId].SwingDelay then
+				lastAction = now
+				swingEvent:FireServer()
+			end
+		elseif typeof(weaponId) == "string" and Config.Weapons[weaponId] then
+			if tool:GetAttribute("Reloading") or now - lastAction < Config.getFireDelay(weaponId) then
+				return
+			end
+			lastAction = now
+			if ((tool:GetAttribute("Ammo") or 0) :: number) <= 0 then
+				reloadEvent:FireServer()
+			else
+				shootEvent:FireServer(mouse.Hit.Position)
+			end
 		end
-		lastShot = now
-		if ((tool:GetAttribute("Ammo") or 0) :: number) <= 0 then
-			reloadEvent:FireServer()
-			return
+	end)
+
+	-- warning text depends on where you stand, refresh it a few times a second
+	task.spawn(function()
+		while true do
+			task.wait(0.3)
+			updateTop()
 		end
-		shootEvent:FireServer(mouse.Hit.Position)
 	end)
 
 	UserInputService.InputBegan:Connect(function(input, processed)
 		if processed then
 			return
 		end
-		if input.KeyCode == Enum.KeyCode.B then
-			toggleShop()
+		if input.KeyCode == Enum.KeyCode.F then
+			eatEvent:FireServer()
 		elseif input.KeyCode == Enum.KeyCode.R then
 			reloadEvent:FireServer()
+		elseif input.KeyCode == Enum.KeyCode.C and not nearBench() then
+			showToast("Hãy tới bàn chế tạo cạnh lửa trại", false)
 		end
 	end)
 
 	updateTop()
+	updateFire()
 	updateBoss()
-	updateShop()
-	updateAmmo()
+	updateResources()
+	updateCraft()
+	updateTool()
 end
 
 return HudController
