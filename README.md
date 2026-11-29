@@ -3,11 +3,13 @@
 Game bắn zombie theo đợt (wave survival), chơi được cả 1 người lẫn nhiều người.
 
 ## Cách chơi
-- Zombie kéo tới theo từng đợt, mỗi đợt đông hơn, trâu hơn, nhanh hơn. Từ đợt 3 sẽ có thêm **zombie chạy** (nhanh nhưng yếu máu hơn).
-- **Giữ chuột trái** để bắn. Bắn trúng đầu thì sát thương x2.
-- Bắn trúng được +10 điểm, hạ gục được +50, sống sót qua đợt được thêm 100 × số đợt.
-- Bấm **B** (hoặc nút 🛒) để mở cửa hàng: nâng sát thương, nâng tốc độ bắn, hồi đầy máu.
-- Ai gục giữa đợt thì phải chờ tới lúc nghỉ giữa đợt mới được hồi sinh. Nếu cả đội gục hết là **GAME OVER** và chơi lại từ đợt 1.
+- Zombie kéo tới theo từng đợt, đợt sau đông hơn, trâu hơn, nhanh hơn. Từ đợt 3 có thêm **zombie chạy**.
+- **Cứ 5 đợt có 1 BOSS** to gấp đôi, máu rất trâu, đánh rất đau; hạ được thưởng 1000 điểm. Boss sau trâu hơn boss trước.
+- Zombie **biết tìm đường** vòng qua tường và chướng ngại vật (PathfindingService), nên bạn dựng map thoải mái.
+- **Giữ chuột trái** để bắn, **R** để nạp đạn (hết đạn thì tự nạp), **phím số 1/2/3** để đổi súng. Bắn trúng đầu thì sát thương x2.
+- 3 loại súng: **Súng lục** (có sẵn), **Shotgun** (1200 điểm, 7 viên mỗi phát), **Súng trường** (2500 điểm, bắn liên thanh).
+- Bấm **B** (hoặc nút 🛒) để mở cửa hàng: nâng sát thương, nâng tốc độ bắn, hồi máu, mua súng.
+- Ai gục giữa đợt thì phải chờ tới lúc nghỉ mới được hồi sinh. Cả đội gục hết là **GAME OVER**, chơi lại từ đợt 1 với súng lục.
 
 ## Phát triển (Rojo)
 1. Cài toolchain bằng [Rokit](https://github.com/rojo-rbx/rokit): `rokit install` (đọc phiên bản từ `rokit.toml`)
@@ -20,9 +22,12 @@ Game bắn zombie theo đợt (wave survival), chơi được cả 1 người l�
 ## Cấu trúc
 - `src/shared` → ReplicatedStorage/Shared: `Config` (cân bằng game), `Types`, `Util/`
 - `src/server` → ServerScriptService/Server: `init.server.luau` nạp mọi module trong `Systems/` (gọi `init()` rồi `start()`)
-  - `Systems/ZombieGame.luau`: vòng đợt, sinh zombie, AI, xử lý bắn, cửa hàng
+  - `Systems/PlayerData.luau`: dữ liệu người chơi, leaderstats
+  - `Systems/Zombies.luau`: sinh zombie/boss, AI, tìm đường
+  - `Systems/Combat.luau`: súng, đạn, nạp đạn, xử lý bắn, cửa hàng
+  - `Systems/Rounds.luau`: vòng đợt, boss mỗi 5 đợt, hồi sinh, game over
 - `src/client` → StarterPlayerScripts/Client: `init.client.luau` nạp mọi module trong `Controllers/`
-  - `Controllers/HudController.luau`: bắn, HUD, giao diện cửa hàng
+  - `Controllers/HudController.luau`: bắn, đạn, HUD, thanh máu boss, hit marker, cửa hàng
 
 Thêm hệ thống mới = thêm 1 ModuleScript vào `Systems/` hoặc `Controllers/` có hàm `init()`/`start()`, không cần sửa entry point.
 
@@ -37,8 +42,6 @@ Thêm hệ thống mới = thêm 1 ModuleScript vào `Systems/` hoặc `Controll
 - **Thư viện ngoài**: bỏ comment dòng tương ứng trong `wally.toml`, chạy `wally install`, rồi thêm `"Packages": { "$path": "Packages" }` vào ReplicatedStorage trong `default.project.json`.
 
 ## Ý tưởng nâng cấp tiếp
-- Zombie tìm đường bằng PathfindingService
-- Nhiều loại súng (shotgun, súng trường), có đạn và nạp đạn
-- Zombie boss mỗi 5 đợt
 - Lưu kỷ lục bằng DataStore
-- Âm thanh, hiệu ứng máu, hit marker
+- Âm thanh, hiệu ứng máu, animation đánh của zombie
+- Thêm loại zombie (nổ, phun axit), lựu đạn
